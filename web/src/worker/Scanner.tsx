@@ -2,9 +2,10 @@ import { useEffect, useRef, useState } from "react";
 import Button from "../ui/Button";
 import { Notice } from "../ui/Notice";
 import { scanEngine } from "../lib/scanEngine";
+import { scanFeedback } from "../lib/feedback";
 import {
-  candidatesFromNative, createLivePlanner, createScanConsensus, NATIVE_LOCATION_FORMATS, NATIVE_PRODUCT_FORMATS, pickAimed,
-  type Candidate, type NativeResult, type RawImage, type ScanMode,
+  candidatesFromNative, createLivePlanner, createScanConsensus, is2D, NATIVE_LOCATION_FORMATS, NATIVE_PRODUCT_FORMATS, pickAimed,
+  samePlace, type Candidate, type NativeResult, type RawImage, type ScanMode,
 } from "../lib/scanPipeline";
 import "./worker.css";
 
@@ -45,15 +46,26 @@ function makeCanvas(w: number, h: number): HTMLCanvasElement {
 }
 const ctx2d = (c: HTMLCanvasElement) => c.getContext("2d", { willReadFrequently: true })!;
 
-/** Grab a (cropped) region of the video as RGBA pixels no larger than MAX_SIDE. */
-function captureVideo(video: HTMLVideoElement, canvas: HTMLCanvasElement, crop: { x: number; y: number; w: number; h: number }, maxSide: number): RawImage {
+type Crop = { x: number; y: number; w: number; h: number };
+
+/** Draw a (cropped) region of the video onto `canvas`, no larger than `maxSide`. */
+function drawVideo(video: HTMLVideoElement, canvas: HTMLCanvasElement, crop: Crop, maxSide: number): void {
   const k = Math.min(1, maxSide / Math.max(crop.w, crop.h));
   const w = Math.max(1, Math.round(crop.w * k)), h = Math.max(1, Math.round(crop.h * k));
   if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
-  const c = ctx2d(canvas);
-  c.drawImage(video, crop.x, crop.y, crop.w, crop.h, 0, 0, w, h);
-  const d = c.getImageData(0, 0, w, h);
-  return { data: d.data, width: w, height: h };
+  ctx2d(canvas).drawImage(video, crop.x, crop.y, crop.w, crop.h, 0, 0, w, h);
+}
+
+/** The canvas's pixels, read only when asked for (getImageData is not free). */
+const pixelsOf = (canvas: HTMLCanvasElement) => (): RawImage => {
+  const d = ctx2d(canvas).getImageData(0, 0, canvas.width, canvas.height);
+  return { data: d.data, width: canvas.width, height: canvas.height };
+};
+
+/** Grab a (cropped) region of the video as RGBA pixels no larger than MAX_SIDE. */
+function captureVideo(video: HTMLVideoElement, canvas: HTMLCanvasElement, crop: Crop, maxSide: number): RawImage {
+  drawVideo(video, canvas, crop, maxSide);
+  return pixelsOf(canvas)();
 }
 
 /** Full-screen camera scanner; falls back to a photo or manual entry when live scanning can't read a code. */
@@ -77,7 +89,7 @@ export default function Scanner({ title, mode, currentLocation, onResult, onClos
   const accept = (value: string) => {
     if (doneRef.current) return;
     doneRef.current = true;
-    navigator.vibrate?.(50);
+    scanFeedback();
     onResult(value);
   };
 
@@ -90,6 +102,7 @@ export default function Scanner({ title, mode, currentLocation, onResult, onClos
     const consensus = createScanConsensus();
     const planner = createLivePlanner();
     const canvas = makeCanvas(2, 2);
+    const nativeCanvas = makeCanvas(2, 2);
 
     const applyAdvanced = async (c: Record<string, unknown>) => {
       try { await trackRef.current?.applyConstraints({ advanced: [c as MediaTrackConstraintSet] }); } catch { /* unsupported */ }
@@ -136,9 +149,11 @@ export default function Scanner({ title, mode, currentLocation, onResult, onClos
           const region = { x: (vw - rw) / 2, y: (vh - rh) / 2, w: rw, h: rh };
           if (native) {
             try {
-              const found = await native.detect(dz === 1 ? video : (() => { captureVideo(video, canvas, region, MAX_SIDE); return canvas; })());
-              const cands = candidatesFromNative(found, mode, currentLocation);
-              if (cands.length) return { picked: pickAimed(cands, dz === 1 ? vw : canvas.width, dz === 1 ? vh : canvas.height) };
+              // Detect on a copy of the frame (full resolution) so the same pixels can be checked afterwards.
+              drawVideo(video, nativeCanvas, region, MAX_PHOTO_SIDE);
+              const found = await native.detect(nativeCanvas);
+              const cands = candidatesFromNative(found, mode, currentLocation, pixelsOf(nativeCanvas));
+              if (cands.length) return { picked: pickAimed(cands, nativeCanvas.width, nativeCanvas.height) };
             } catch { /* fall through to the wasm engine */ }
           }
           // Frames bigger than MAX_SIDE: alternate the whole frame (downscaled) with the center at native size,
@@ -251,13 +266,23 @@ export default function Scanner({ title, mode, currentLocation, onResult, onClos
       bmp?.close();
       if (revoke) URL.revokeObjectURL(revoke);
       let picked: Candidate | null = null;
+      const pixels = pixelsOf(canvas);
       const native = await createNativeDetector(mode);
       if (native) {
-        try { picked = pickAimed(candidatesFromNative(await native.detect(canvas), mode, currentLocation), w, h); } catch { /* use wasm */ }
+        try { picked = pickAimed(candidatesFromNative(await native.detect(canvas), mode, currentLocation, pixels), w, h); } catch { /* use wasm */ }
+        // One photo has no second frame to agree with: a 1D read of the native engine must not be contradicted by a
+        // plain zxing decode of the same pixels (a different value at the same place means one of them misread).
+        if (picked && !is2D(picked.format)) {
+          const p = picked;
+          const check = await scanEngine.scan(pixels(), { mode, effort: "live", passes: [{ frac: 1, scale: 1, prep: "none" }], currentLocation });
+          if (check.some((o) => !is2D(o.format) && o.value !== p.value && samePlace(o, p))) {
+            setPhotoMsg("הברקוד נקרא בשני ערכים שונים. צלמו שוב, ישר ובמיקוד, או הקלידו ידנית.");
+            return;
+          }
+        }
       }
       if (!picked) {
-        const d = c.getImageData(0, 0, w, h);
-        const cands = await scanEngine.scan({ data: d.data, width: w, height: h }, { mode, effort: "still", currentLocation });
+        const cands = await scanEngine.scan(pixels(), { mode, effort: "still", currentLocation });
         picked = pickAimed(cands, w, h);
       }
       if (picked) accept(picked.value);

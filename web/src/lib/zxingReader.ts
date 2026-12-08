@@ -1,6 +1,6 @@
 import { prepareZXingModule, readBarcodes } from "zxing-wasm/reader";
 import wasmUrl from "zxing-wasm/reader/zxing_reader.wasm?url";
-import type { RawHit, Reader } from "./scanPipeline";
+import { readDefaults, type RawHit, type Reader } from "./scanPipeline";
 
 let ready: Promise<unknown> | null = null;
 
@@ -22,6 +22,6 @@ export function initZxing(): Promise<unknown> {
 /** The decode engine used by the pipeline in the browser. */
 export const zxingReader: Reader = async (img, opts) => {
   await initZxing();
-  const res = await readBarcodes(img as unknown as ImageData, { textMode: "Plain", ...opts } as never);
+  const res = await readBarcodes(img as unknown as ImageData, readDefaults(opts) as never);
   return res as unknown as RawHit[];
 };

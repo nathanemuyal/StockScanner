@@ -37,6 +37,12 @@ export interface ReadOptions {
 }
 export type Reader = (img: RawImage, opts: ReadOptions) => Promise<RawHit[]>;
 
+/**
+ * zxing-wasm options every read uses (browser and tests): the code's own text only - no "(01)" HRI brackets, no
+ * symbology prefix, and an EAN-13's 2/5-digit add-on is never appended (a price or issue number, not the product code).
+ */
+export const readDefaults = (opts: ReadOptions) => ({ textMode: "Plain", eanAddOnSymbol: "Ignore", ...opts });
+
 export interface Candidate {
   value: string;
   format: string;
@@ -121,6 +127,7 @@ export function passesQuietZone(c: Candidate, g: Gray): boolean {
   const dark = vals[Math.floor(vals.length / 10)], light = vals[Math.floor((vals.length * 9) / 10)];
   if (light - dark < 40) return true;
   const threshold = (dark + light) / 2;
+  const short = SHORT.has(c.format);
   const hasBars = (ex: number, ey: number, dx: number, dy: number) => {
     const steps = Math.max(4, Math.round(3.5 * module));
     let dk = 0, seen = 0;
@@ -131,7 +138,9 @@ export function passesQuietZone(c: Candidate, g: Gray): boolean {
       seen++;
       if (v < threshold) dk++;
     }
-    if (seen < steps / 2) return false;
+    // Quiet zone outside the frame: unknown. A short code (EAN-8 / UPC-E) must show both its quiet zones: an EAN-13
+    // cut by the frame edge right after its centre guard reads as a valid UPC-E (measured: 7290001491096 -> 12900017).
+    if (seen < steps / 2) return short;
     return dk / seen > 0.2;
   };
   let left = 0, right = 0;
@@ -141,7 +150,7 @@ export function passesQuietZone(c: Candidate, g: Gray): boolean {
     if (hasBars(r[2], r[3], ux, uy)) right++;
   }
   const l = left >= 2, r = right >= 2;
-  return SHORT.has(c.format) ? !l && !r : !(l && r);
+  return short ? !l && !r : !(l && r);
 }
 
 // ---------- aim (AimSelector.kt) ----------
@@ -161,24 +170,75 @@ export function pickAimed(cands: Candidate[], width: number, height: number): Ca
 
 // ---------- consensus (ScanConsensus.kt) ----------
 
-/** 1D needs agreement across frames; 2D (error corrected) is accepted at once. */
-export function createScanConsensus(need1D = 2, need2D = 1, maxMissed = 3) {
-  let current: string | null = null, hits = 0, misses = 0;
+/** 1D formats whose check is weak (Code 128: one mod-103 character) or absent (Code 39, ITF): they need more reads. */
+export const WEAK_1D = new Set(["Code128", "Code39", "ITF"]);
+
+/**
+ * Cross-frame agreement before a code is accepted. 2D codes (Reed-Solomon) are accepted at once. A 1D value needs
+ * `need1D` reads (`needWeak` for weak-checksum formats) within the last `window` frames, and:
+ *  - every different 1D value read in that window adds 2 to what it needs (a disagreement is a warning sign);
+ */
+type Read = Pick<Candidate, "value" | "format">;
+export function createScanConsensus(need1D = 2, needWeak = 3, window = 8) {
+  let recent: (Read | null)[] = [];
   return {
-    offer(c: Pick<Candidate, "value" | "format"> | null): string | null {
-      if (!c) { if (++misses > maxMissed) { current = null; hits = 0; misses = 0; } return null; }
-      if (c.value === current) hits++; else { current = c.value; hits = 1; }
-      misses = 0;
-      return hits >= (is2D(c.format) ? need2D : need1D) ? c.value : null;
+    offer(c: Read | null): string | null {
+      recent.push(c ? { value: c.value, format: c.format } : null);
+      if (recent.length > window) recent.shift();
+      if (!c) return null;
+      if (is2D(c.format)) return c.value;
+      const reads = recent.filter((r): r is Read => r !== null && !is2D(r.format));
+      const same = reads.filter((r) => r.value === c.value);
+      const others = new Set(reads.filter((r) => r.value !== c.value).map((r) => r.value)).size;
+      const need = (WEAK_1D.has(c.format) ? needWeak : need1D) + 2 * others;
+      return same.length >= need ? c.value : null;
     },
-    reset() { current = null; hits = 0; misses = 0; },
+    reset() { recent = []; },
   };
 }
 
-/** An EAN-13 starting with 0 is the same bars as a UPC-A; report it as UPC-A like ML Kit (and the app) does. */
-function normalizeCandidate(c: Candidate): Candidate {
-  if (c.format === "EAN13" && /^0\d{12}$/.test(c.value)) return { ...c, format: "UPCA", value: c.value.slice(1) };
-  return c;
+/** The 8-digit UPC-E that expands to this 12-digit UPC-A (the form printed under the bars and returned by ML Kit). */
+export function compressUpcA(a: string): string | null {
+  if (!/^[01]\d{11}$/.test(a)) return null;
+  const ns = a[0], m = a.slice(1, 6), p = a.slice(6, 11), ck = a[11];
+  const tries = [
+    m.slice(2) === "000" || m.slice(2) === "100" || m.slice(2) === "200" ? m[0] + m[1] + p.slice(2) + m[2] : null,
+    m.slice(3) === "00" ? m.slice(0, 3) + p.slice(3) + "3" : null,
+    m[4] === "0" ? m.slice(0, 4) + p[4] + "4" : null,
+    m.slice(0, 5) + p[4],
+  ];
+  for (const t of tries) {
+    if (!t) continue;
+    const e = ns + t + ck;
+    if (expandUpcE(e) === a) return e;
+  }
+  return null;
+}
+
+/**
+ * One spelling per printed code, the one ML Kit (Android app) and the catalog use:
+ *  - an EAN-13 starting with 0 is the same bars as a UPC-A: 12 digits, format UPC-A;
+ *  - zxing-wasm 3 returns a UPC-E expanded to 13 digits: back to the 8 printed digits;
+ *  - a leading FNC1/GS (ML Kit, GS1 codes) is dropped, as zxing does.
+ */
+export function normalizeCandidate<T extends Pick<Candidate, "value" | "format">>(c: T): T {
+  let { value, format } = c;
+  value = value.replace(/^\u001D+/, "");
+  if ((format === "EAN13" || format === "UPCA") && /^0\d{12}$/.test(value)) { format = "UPCA"; value = value.slice(1); }
+  if (format === "UPCE" && /^\d{12,13}$/.test(value)) value = compressUpcA(value.slice(-12)) ?? value;
+  return value === c.value && format === c.format ? c : { ...c, value, format };
+}
+
+/** Two reads of different values at the same place: one of them is wrong, and we cannot tell which. */
+export function samePlace(a: Candidate, b: Candidate): boolean {
+  const len = (c: Candidate) => (c.corners.length >= 2 ? Math.hypot(c.corners[1].x - c.corners[0].x, c.corners[1].y - c.corners[0].y) : 0);
+  const reach = Math.max(len(a), len(b), 1) * 0.6;
+  return Math.hypot(a.cx - b.cx, a.cy - b.cy) < reach;
+}
+
+/** Drop every 1D read that has a read of a different value at the same place. */
+export function dropConflicts(cands: Candidate[]): Candidate[] {
+  return cands.filter((c) => is2D(c.format) || !cands.some((o) => o !== c && !is2D(o.format) && o.value !== c.value && samePlace(c, o)));
 }
 
 // ---------- decoding ----------
@@ -275,7 +335,7 @@ function selectPasses(opts: PipelineOptions, width: number, height: number): Pas
 /**
  * Live scanning budget: the full frame every time plus ONE extra pass, rotating from frame to frame so a phone keeps
  * its frame rate while every pass is covered within a second or two. An extra that just produced a read is repeated
- * ("sticky") so the 2-frame consensus can confirm it quickly instead of waiting a whole rotation.
+ * ("sticky") so the consensus can confirm it quickly.
  */
 export function createLivePlanner() {
   let tick = 0;
@@ -290,7 +350,11 @@ export function createLivePlanner() {
       return last;
     },
     report(found: Candidate[]): void {
-      if (found.length) { misses = 0; if (found[0].passIndex === 1) sticky = last[1]; return; }
+      if (found.length) {
+        misses = 0;
+        if (found[0].passIndex === 1) sticky = last[1];
+        return;
+      }
       if (sticky && ++misses >= 3) { sticky = null; misses = 0; }
     },
   };
@@ -339,21 +403,25 @@ export async function scanFrame(read: Reader, img: RawImage, opts: PipelineOptio
       }
       return { x: x + px / scale, y: y + py / scale };
     };
-    const found = toCandidates(hits, back, pass.prep === "none" && !pass.rotate ? MIN_LINES_PLAIN : MIN_LINES_PREP)
+    const found = dropConflicts(toCandidates(hits, back, pass.prep === "none" && !pass.rotate ? MIN_LINES_PLAIN : MIN_LINES_PREP)
       .map(normalizeCandidate)
       .filter((c) => isValidValue(c.value, c.format))
       .filter((c) => opts.mode === "location" || !isShelfLabel(c, opts.currentLocation))
-      .filter((c) => passesQuietZone(c, gray))
+      .filter((c) => passesQuietZone(c, gray)))
       .map((c) => ({ ...c, passIndex }));
     if (!found.length) continue;
     if (!strict || isNoop(pass) || found.some((c) => is2D(c.format))) return found;
     for (const c of found) {
+      // a different value already seen at this place by another pass: neither can be trusted
+      for (const v of votes.values()) if (v.c.value !== c.value && samePlace(v.c, c)) { v.n = -Infinity; votes.set(c.value, { c, n: -Infinity }); }
       const v = votes.get(c.value);
+      if (v && v.n === -Infinity) continue;
       if (v) { v.n++; return [v.c]; }
       votes.set(c.value, { c, n: 1 });
     }
   }
-  return votes.size === 1 ? [[...votes.values()][0].c] : [];
+  const ok = [...votes.values()].filter((v) => v.n > 0);
+  return votes.size === 1 && ok.length === 1 ? [ok[0].c] : [];
 }
 
 // ---------- native BarcodeDetector (Android Chrome: ML Kit / Play services) ----------
@@ -371,9 +439,15 @@ const NATIVE_TO_ZX: Record<string, string> = {
   itf: "ITF", qr_code: "QRCode", data_matrix: "DataMatrix",
 };
 
-/** Same validation as the zxing path, for results of the browser's native BarcodeDetector. */
-export function candidatesFromNative(results: NativeResult[], mode: ScanMode, currentLocation?: string | null): Candidate[] {
+/**
+ * Same validation as the zxing path, for results of the browser's native BarcodeDetector. `pixels` (the image the
+ * detector saw) enables the quiet-zone check on EAN/UPC reads, which catches a short code read inside a longer one.
+ */
+export function candidatesFromNative(
+  results: NativeResult[], mode: ScanMode, currentLocation?: string | null, pixels?: RawImage | (() => RawImage),
+): Candidate[] {
   const out: Candidate[] = [];
+  let gray: Gray | null = null;
   for (const r of results) {
     const format = NATIVE_TO_ZX[r.format];
     if (!format) continue;
@@ -388,7 +462,11 @@ export function candidatesFromNative(results: NativeResult[], mode: ScanMode, cu
     });
     if (!isValidValue(c.value, c.format)) continue;
     if (mode === "product" && isShelfLabel(c, currentLocation)) continue;
+    if (pixels && MODULES[c.format]) {
+      gray ??= toGray(typeof pixels === "function" ? pixels() : pixels);
+      if (!passesQuietZone(c, gray)) continue;
+    }
     out.push(c);
   }
-  return out;
+  return dropConflicts(out);
 }
