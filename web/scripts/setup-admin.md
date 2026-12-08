@@ -6,7 +6,8 @@
 4. **Project settings ← General ← Your apps ← Web (`</>`)**: רשום אפליקציה והעתק את ה-config.
 5. בתיקיית `web/` העתק `.env.example` ל-`.env` ומלא את ערכי `VITE_FIREBASE_*` (השאר `VITE_USE_EMULATOR` ריק).
 6. צור משתמש מנהל: **Authentication ← Users ← Add user** (אימייל + סיסמה). העתק את ה-**User UID**.
-7. **Firestore ← Start collection**: אוסף `config`, מסמך `admins`, שדה `uids` מסוג array ובו ה-UID כמחרוזת.
+7. **Firestore ← Start collection**: אוסף `config`, מסמך `admins`, שדה `uids` מסוג array ובו ה-UID כמחרוזת (אפשר להוסיף גם `owner` = אותו UID; אם חסר, הפאנל קובע את האיבר הראשון כבעלים).
+   מנהלים נוספים מוסיפים אחר כך מהפאנל, בלשונית "מנהלים" (רק הבעלים).
    צור גם מסמך `config/settings` עם: `joinToken` (מחרוזת אקראית ארוכה), `areaMode` = `assigned`,
    `catalogVersion` = 0 (number), `catalogChunks` = 0 (number).
 8. פרוס (מתיקיית `web/`):

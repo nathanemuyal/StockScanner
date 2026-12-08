@@ -18,7 +18,12 @@ All UI text is **Hebrew, RTL** (`<html dir="rtl" lang="he">`). Mobile-first, big
 
 ## Roles & auth
 - **Admin ("master user")**: Firebase Email/Password account. Admin uid(s) listed in
-  `config/admins` doc `{ uids: string[] }` (created once by hand / setup script).
+  `config/admins` doc `{ uids, owner, members: { [uid]: { email, addedAt } } }` (created once by
+  hand / setup script with `uids` only). `owner` = the master; if missing, `uids[0]` is treated as
+  owner and `owner` is written on the first admin-management action.
+- **Co-admins**: every uid in `uids` gets the full admin panel. Only the owner can change
+  `config/admins` (tab "מנהלים": create the Email/Password account via a secondary Firebase app so
+  the owner stays signed in, or add by UID; remove = arrayRemove, the login account remains).
 - **Worker**: Firebase **Anonymous** auth. Joins by scanning a QR → URL
   `https://<host>/join?t=<joinToken>`. Enters name + phone → creates `users/{uid}` with
   `status: "pending"`. Admin approves → `"approved"` (or `"blocked"`). Worker waits on a
@@ -27,7 +32,7 @@ All UI text is **Hebrew, RTL** (`<html dir="rtl" lang="he">`). Mobile-first, big
 
 ## Firestore data model
 ```
-config/admins      { uids: string[] }
+config/admins      { uids: string[], owner: string, members: { [uid]: { email, addedAt } } }
 config/settings    { joinToken: string, areaMode: "assigned" | "self",
                      catalogVersion: number, catalogChunks: number,
                      catalogFileName: string, catalogUploadedAt: Timestamp }
@@ -75,7 +80,8 @@ Uncounted products are exported unchanged.
   scans a shelf QR outside their area's prefixes, show a warning (allow override).
 
 ## Security rules (summary — `web/firestore.rules`)
-- `isAdmin()` = uid in `config/admins.uids`.
+- `isAdmin()` = uid in `config/admins.uids`. `config/admins` write: only `owner` (who must stay in
+  `uids` and cannot change); legacy doc without `owner`: an admin may set owner to themselves.
 - `config/*`, `catalog/*`, `areas/*` write: admin only. `config/settings` read: any signed-in
   user (needed to validate joinToken). `catalog`, `areas` read: approved users + admin.
 - `users/{uid}` create: self only, `status == "pending"`, `joinToken` equals

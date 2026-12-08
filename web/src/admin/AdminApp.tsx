@@ -13,6 +13,7 @@ import ProgressTab from "./ProgressTab";
 import ExportTab from "./ExportTab";
 import CountTab from "./CountTab";
 import UnknownTab, { UnknownBadge } from "./UnknownTab";
+import AdminsTab from "./AdminsTab";
 import "./admin.css";
 
 const TABS = [
@@ -24,6 +25,7 @@ const TABS = [
   ["count", "ספירה", CountTab],
   ["unknown", "לא מוכרים", UnknownTab],
   ["export", "ייצוא", ExportTab],
+  ["admins", "מנהלים", AdminsTab],
 ] as const;
 
 type Gate = "loading" | "out" | "admin";
