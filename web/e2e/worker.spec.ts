@@ -119,7 +119,8 @@ test.describe("worker counting", () => {
     // search by description
     await page.getByLabel("חיפוש לפי מקט / תיאור").fill("מים");
     await page.getByRole("button", { name: /מים מינרליים/ }).click();
-    await expect(page.getByText(/ברקוד 7290000000042/)).toBeVisible();
+    // the quantity form shows the primary barcode (as "ברקוד …" or, with the precision UI, large on its own line)
+    await expect(page.getByText(/7290000000042/).first()).toBeVisible();
     await page.getByRole("button", { name: "ביטול" }).click();
 
     // doc ids / data
