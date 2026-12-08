@@ -12,5 +12,8 @@
 .w-scanner-bar { display: flex; gap: 8px; padding: 12px; padding-bottom: calc(12px + env(safe-area-inset-bottom)); background: #111; }
 .w-scanner-bar > * { flex: 1; }
 .w-scanner-hint { position: absolute; top: calc(12px + env(safe-area-inset-top)); inset-inline: 12px; color: #fff; text-align: center; text-shadow: 0 1px 4px #000; }
-.w-frame { position: absolute; top: 25%; left: 10%; right: 10%; height: 30%; border: 3px solid rgba(255,255,255,.8); border-radius: 12px; pointer-events: none; }
+.w-frame { position: absolute; top: 35%; left: 10%; right: 10%; height: 30%; border: 3px solid rgba(255,255,255,.8); border-radius: 12px; pointer-events: none; }
 .w-input-ltr { direction: ltr; text-align: start; }
+.w-zoom { position: absolute; inset-inline: 0; bottom: calc(76px + env(safe-area-inset-bottom)); display: flex; justify-content: center; gap: 8px; pointer-events: none; }
+.w-zoom button { pointer-events: auto; min-width: 48px; padding: 8px 12px; border-radius: 20px; border: 1px solid rgba(255,255,255,.6); background: rgba(0,0,0,.5); color: #fff; font-size: 15px; }
+.w-zoom button.on { background: #fff; color: #000; }

@@ -7,7 +7,7 @@ import { locationInArea } from "../lib/areas";
 import Screen from "../ui/Screen";
 import Button from "../ui/Button";
 import { Notice, Toast } from "../ui/Notice";
-import Scanner, { LOCATION_FORMATS, PRODUCT_FORMATS } from "./Scanner";
+import Scanner from "./Scanner";
 import QuantityForm from "./QuantityForm";
 import { buildCountData, countId, legacyCountId, type CountQuantity } from "../lib/counts";
 import "./worker.css";
@@ -202,8 +202,8 @@ export default function Counting({ me, area, onRelease }: Props) {
         </>
       )}
 
-      {mode === "scanLoc" && <Scanner title="סרוק QR של המדף" formats={LOCATION_FORMATS} onResult={onLocation} onClose={() => setMode("idle")} />}
-      {mode === "scanProd" && <Scanner title={`מיקום: ${location}`} formats={PRODUCT_FORMATS} onResult={onBarcode} onClose={() => setMode("idle")} />}
+      {mode === "scanLoc" && <Scanner title="סרוק QR של המדף" mode="location" onResult={onLocation} onClose={() => setMode("idle")} />}
+      {mode === "scanProd" && <Scanner title={`מיקום: ${location}`} mode="product" currentLocation={location} onResult={onBarcode} onClose={() => setMode("idle")} />}
       {msg && <Toast>{msg}</Toast>}
     </Screen>
   );
