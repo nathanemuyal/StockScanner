@@ -51,7 +51,7 @@ export default function Counting({ me, area, onRelease }: Props) {
 
   useEffect(() => {
     return onSnapshot(query(collection(db, "counts"), where("areaId", "==", me.areaId ?? null)),
-      (s) => setAreaTotal(s.size), () => undefined);
+      (s) => setAreaTotal(new Set(s.docs.map((d) => d.data().sku)).size), () => undefined);
   }, [me.areaId]);
 
   useEffect(() => {

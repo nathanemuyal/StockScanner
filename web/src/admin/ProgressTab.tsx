@@ -1,16 +1,21 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { deleteDoc, doc, updateDoc } from "firebase/firestore";
 import { unitsPatch } from "../lib/counts";
 import { db } from "../firebase";
 import Button from "../ui/Button";
 import { Notice } from "../ui/Notice";
+import { loadCatalog, type Catalog } from "../lib/catalog";
 import { useAreas, useCounts } from "./hooks";
-import { computeStats, fmtTime, lastCounts, searchCounts, type CountRow } from "./logic";
+import { computeStats, fmtTime, lastCounts, searchCounts, uncountedProducts, type CountRow } from "./logic";
 
 export default function ProgressTab() {
   const counts = useCounts(), areas = useAreas();
   const [q, setQ] = useState(""), [err, setErr] = useState("");
   const stats = useMemo(() => computeStats(counts, areas), [counts, areas]);
+  const [catalog, setCatalog] = useState<Catalog | null>(null);
+  useEffect(() => { loadCatalog().then(setCatalog).catch(() => setErr("טעינת הקטלוג נכשלה")); }, []);
+  const total = useMemo(() => (catalog ? new Set(catalog.list.map((p) => p.sku)).size : 0), [catalog]);
+  const left = useMemo(() => (catalog ? uncountedProducts(catalog.list, counts) : []), [catalog, counts]);
   const rows = useMemo(() => (q.trim() ? searchCounts(counts, q).slice(0, 100) : lastCounts(counts, 20)), [counts, q]);
 
   const run = async (f: () => Promise<unknown>) => { setErr(""); try { await f(); } catch (e) { setErr((e as Error).message); } };
@@ -26,13 +31,19 @@ export default function ProgressTab() {
     <>
       {err && <Notice kind="error">{err}</Notice>}
       <div className="stats">
-        <div className="card stat"><b>{stats.lines}</b>שורות ספירה</div>
-        <div className="card stat"><b>{stats.total}</b>סה"כ יחידות</div>
+        <div className="card stat"><b>{stats.skus}{catalog ? ` / ${total}` : ""}</b>
+          מקטים שנספרו: {stats.skus} מתוך {catalog ? total : "..."}{catalog && total ? ` (${Math.round((stats.skus / total) * 100)}%)` : ""}</div>
       </div>
       <div className="card"><h3>לפי אזור</h3>
-        <Table head={["אזור", "שורות", "יחידות"]} rows={stats.byArea.map((a) => [a.label, a.lines, a.units])} /></div>
+        <Table head={["אזור", "מקטים", "שורות"]} rows={stats.byArea.map((a) => [a.label, a.skus, a.lines])} /></div>
       <div className="card"><h3>לפי עובד</h3>
-        <Table head={["עובד", "שורות", "יחידות"]} rows={stats.byWorker.map((a) => [a.label, a.lines, a.units])} /></div>
+        <Table head={["עובד", "מקטים", "שורות"]} rows={stats.byWorker.map((a) => [a.label, a.skus, a.lines])} /></div>
+      {catalog && (
+        <details className="card"><summary>מקטים שלא נספרו עדיין ({left.length})</summary>
+          {left.slice(0, 100).map((p) => <div key={p.sku} className="muted">{p.sku} · {p.description}</div>)}
+          {left.length > 100 && <p className="muted">ועוד {left.length - 100}...</p>}
+        </details>
+      )}
       <div className="card" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
         <h3>{q.trim() ? "תוצאות חיפוש" : "20 הספירות האחרונות"}</h3>
         <input type="search" placeholder="חיפוש: מקט, ברקוד, תיאור, מיקום, עובד" value={q} onChange={(e) => setQ(e.target.value)} />
