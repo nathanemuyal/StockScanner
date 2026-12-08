@@ -11,6 +11,7 @@ import AreasTab from "./AreasTab";
 import JoinTab from "./JoinTab";
 import ProgressTab from "./ProgressTab";
 import ExportTab from "./ExportTab";
+import CountTab from "./CountTab";
 import "./admin.css";
 
 const TABS = [
@@ -19,6 +20,7 @@ const TABS = [
   ["areas", "אזורים", AreasTab],
   ["join", "QR הצטרפות", JoinTab],
   ["progress", "התקדמות", ProgressTab],
+  ["count", "ספירה", CountTab],
   ["export", "ייצוא", ExportTab],
 ] as const;
 
