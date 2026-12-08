@@ -144,3 +144,45 @@ describe("self area mode", () => {
     await assertFails(updateDoc(doc(as("w1"), "users/w1"), { status: "blocked", areaId: "a1" }));
   });
 });
+
+describe("unknown barcodes", () => {
+  beforeEach(async () => {
+    await seed();
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await setDoc(doc(db, "unknownItems/u1"), unk("w1"));
+      await setDoc(doc(db, "unknownItems/u2"), unk("other"));
+      await setDoc(doc(db, "barcodeAliases/123"), { sku: "1" });
+      await setDoc(doc(db, "extraProducts/X1"), { sku: "X1", barcode: "9", description: "", location: "", extra: {} });
+    });
+  });
+  const unk = (uid: string, status = "open") => ({
+    barcode: "123", description: "d", quantity: 2, location: "A-1", areaId: "a1", uid, userName: "w", status,
+    createdAt: serverTimestamp(),
+  });
+  it("approved worker creates own open item; not for others, not non-open, not pending", async () => {
+    await assertSucceeds(setDoc(doc(as("w1"), "unknownItems/n1"), unk("w1")));
+    await assertFails(setDoc(doc(as("w1"), "unknownItems/n2"), unk("other")));
+    await assertFails(setDoc(doc(as("w1"), "unknownItems/n3"), unk("w1", "linked")));
+    await assertFails(setDoc(doc(as("p1"), "unknownItems/n4"), unk("p1")));
+  });
+  it("worker reads only own items; admin reads all", async () => {
+    await assertSucceeds(getDoc(doc(as("w1"), "unknownItems/u1")));
+    await assertFails(getDoc(doc(as("w1"), "unknownItems/u2")));
+    await assertSucceeds(getDoc(doc(as("admin"), "unknownItems/u2")));
+  });
+  it("only admin updates or deletes items", async () => {
+    await assertFails(updateDoc(doc(as("w1"), "unknownItems/u1"), { status: "linked" }));
+    await assertFails(deleteDoc(doc(as("w1"), "unknownItems/u1")));
+    await assertSucceeds(updateDoc(doc(as("admin"), "unknownItems/u1"), { status: "linked", sku: "1" }));
+    await assertSucceeds(deleteDoc(doc(as("admin"), "unknownItems/u2")));
+  });
+  it("aliases and extra products: approved read, admin write only", async () => {
+    for (const path of ["barcodeAliases/123", "extraProducts/X1"]) {
+      await assertSucceeds(getDoc(doc(as("w1"), path)));
+      await assertFails(getDoc(doc(as("p1"), path)));
+      await assertFails(setDoc(doc(as("w1"), path), { sku: "Z" }));
+      await assertSucceeds(setDoc(doc(as("admin"), path), { sku: "Z", createdAt: serverTimestamp() }));
+    }
+  });
+});

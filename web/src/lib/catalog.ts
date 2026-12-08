@@ -1,5 +1,6 @@
 import { collection, doc, getDocs, getDoc, getDocFromCache, getDocsFromCache, query, where, writeBatch, serverTimestamp } from "firebase/firestore";
 import { db } from "../firebase";
+import type { ExtraProductDoc } from "../types";
 import type { CatalogChunk, Product, SettingsConfig } from "../types";
 
 export const CHUNK_SIZE = 400;
@@ -71,10 +72,49 @@ export async function uploadCatalog(
   return { version, chunks: chunks.length };
 }
 
+/** Admin-managed additions on top of the chunked catalog (not versioned). */
+export function applyOverlay(base: Catalog, aliases: Map<string, string>, extras: Product[]): Catalog {
+  if (aliases.size === 0 && extras.length === 0) return base;
+  const list = [...base.list, ...extras.filter((e) => !base.bySku.has(e.sku))];
+  const bySku = new Map(base.bySku);
+  const byBarcode = new Map(base.byBarcode);
+  for (const e of extras) {
+    if (base.bySku.has(e.sku)) continue;
+    bySku.set(e.sku, e);
+    if (e.barcode) byBarcode.set(e.barcode, e);
+  }
+  for (const [barcode, sku] of aliases) {
+    const p = bySku.get(sku);
+    if (p && !byBarcode.has(barcode)) byBarcode.set(barcode, p);
+  }
+  return { version: base.version, list, byBarcode, bySku };
+}
+
+async function loadOverlay(): Promise<{ aliases: Map<string, string>; extras: Product[] }> {
+  const read = async (name: string) => {
+    const ref = collection(db, name);
+    try { return (await getDocs(ref)).docs; } catch { try { return (await getDocsFromCache(ref)).docs; } catch { return []; } }
+  };
+  const [a, e] = await Promise.all([read("barcodeAliases"), read("extraProducts")]);
+  const aliases = new Map<string, string>();
+  for (const d of a) { const sku = (d.data() as { sku?: string }).sku; if (sku) aliases.set(d.id, sku); }
+  const extras = e.map((d) => {
+    const x = d.data() as Partial<ExtraProductDoc>;
+    return { sku: x.sku ?? d.id, barcode: x.barcode ?? "", description: x.description ?? "", location: x.location ?? "", extra: x.extra ?? {} } as Product;
+  });
+  return { aliases, extras };
+}
+
 let cache: Catalog | null = null;
 
 /** Load all chunks of the current catalog version; cached in memory per version. */
 export async function loadCatalog(force = false): Promise<Catalog> {
+  const base = await loadBaseCatalog(force);
+  const { aliases, extras } = await loadOverlay();
+  return applyOverlay(base, aliases, extras);
+}
+
+async function loadBaseCatalog(force: boolean): Promise<Catalog> {
   const settingsRef = doc(db, "config", "settings");
   // server unreachable -> fall back to the persisted local cache
   const snap = await getDoc(settingsRef).catch(() => getDocFromCache(settingsRef));

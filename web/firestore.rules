@@ -61,6 +61,25 @@ service cloud.firestore {
       allow delete: if isAdmin();
     }
 
+    match /unknownItems/{itemId} {
+      allow create: if isAdmin()
+        || (isApproved()
+            && request.resource.data.uid == request.auth.uid
+            && request.resource.data.status == "open");
+      allow read: if isAdmin() || (isApproved() && resource.data.uid == request.auth.uid);
+      allow update, delete: if isAdmin();
+    }
+
+    match /barcodeAliases/{barcode} {
+      allow read: if isApproved() || isAdmin();
+      allow write: if isAdmin();
+    }
+
+    match /extraProducts/{sku} {
+      allow read: if isApproved() || isAdmin();
+      allow write: if isAdmin();
+    }
+
     match /counts/{countId} {
       allow read: if isApproved() || isAdmin();
       allow create, update: if isAdmin()

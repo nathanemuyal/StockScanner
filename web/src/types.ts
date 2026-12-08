@@ -71,3 +71,22 @@ export interface QuantityInput {
 }
 
 export interface ParseError { row: number; message: string }
+
+export type UnknownStatus = "open" | "linked" | "added" | "rejected";
+
+/** A barcode a worker scanned that is not in the catalog; waits for the admin. */
+export interface UnknownItem {
+  barcode: string;
+  description: string;
+  quantity: number;
+  location: string;
+  areaId: string | null;
+  uid: string;
+  userName: string;
+  status: UnknownStatus;
+  sku?: string;
+  createdAt?: Timestamp | null;
+}
+
+/** extraProducts/{sku}: product added by the admin after a worker met an unknown barcode */
+export type ExtraProductDoc = Product;

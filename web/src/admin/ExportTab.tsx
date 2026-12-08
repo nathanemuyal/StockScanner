@@ -1,11 +1,11 @@
 import { useState } from "react";
-import { collection, getDocs } from "firebase/firestore";
+import { collection, getDocs, query, where } from "firebase/firestore";
 import { db } from "../firebase";
 import Button from "../ui/Button";
 import { Notice } from "../ui/Notice";
 import { buildExportWorkbook } from "../lib/excel";
 import { loadCatalog } from "../lib/catalog";
-import type { CountDoc } from "../types";
+import type { CountDoc, UnknownItem } from "../types";
 import { exportFileName } from "./logic";
 
 export default function ExportTab() {
@@ -15,9 +15,10 @@ export default function ExportTab() {
   async function run() {
     setBusy(true); setMsg(null);
     try {
-      const [catalog, snap] = await Promise.all([loadCatalog(true), getDocs(collection(db, "counts"))]);
+      const [catalog, snap, unk] = await Promise.all([loadCatalog(true), getDocs(collection(db, "counts")),
+        getDocs(query(collection(db, "unknownItems"), where("status", "==", "open")))]);
       const counts = snap.docs.map((d) => d.data() as CountDoc);
-      const buf = buildExportWorkbook(catalog.list, counts);
+      const buf = buildExportWorkbook(catalog.list, counts, unk.docs.map((d) => d.data() as UnknownItem));
       const url = URL.createObjectURL(new Blob([buf], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }));
       const a = Object.assign(document.createElement("a"), { href: url, download: exportFileName() });
       document.body.append(a); a.click(); a.remove();

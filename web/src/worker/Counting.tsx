@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { collection, deleteDoc, doc, onSnapshot, query, serverTimestamp, setDoc, where } from "firebase/firestore";
 import { db } from "../firebase";
-import type { Area, CountDoc, Product, UserDoc } from "../types";
+import type { Area, CountDoc, Product, UnknownItem, UserDoc } from "../types";
 import { loadCatalog, type Catalog } from "../lib/catalog";
 import { locationInArea } from "../lib/areas";
 import Screen from "../ui/Screen";
@@ -28,6 +28,7 @@ export default function Counting({ me, area, onRelease }: Props) {
   const [msg, setMsg] = useState<string | null>(null);
   const [notFound, setNotFound] = useState<string | null>(null);
   const [text, setText] = useState("");
+  const [openUnknown, setOpenUnknown] = useState<UnknownItem[]>([]);
 
   useEffect(() => {
     loadCatalog().then(setCatalog).catch(() => setLoadErr(true));
@@ -51,6 +52,25 @@ export default function Counting({ me, area, onRelease }: Props) {
     return onSnapshot(query(collection(db, "counts"), where("areaId", "==", me.areaId ?? null)),
       (s) => setAreaTotal(s.size), () => undefined);
   }, [me.areaId]);
+
+  useEffect(() => {
+    return onSnapshot(query(collection(db, "unknownItems"), where("uid", "==", me.uid), where("status", "==", "open")),
+      (s) => setOpenUnknown(s.docs.map((d) => d.data() as UnknownItem)), () => undefined);
+  }, [me.uid]);
+  const pendingHere = useMemo(() => openUnknown.filter((u) => u.location === location).length, [openUnknown, location]);
+
+  const sendUnknown = (barcode: string, description: string, quantity: number) => {
+    if (!location) return;
+    const item: Omit<UnknownItem, "createdAt"> = {
+      barcode, description, quantity, location, areaId: me.areaId, uid: me.uid, userName: me.name, status: "open",
+    };
+    // offline-safe: do not await the server ack
+    setDoc(doc(collection(db, "unknownItems")), { ...item, createdAt: serverTimestamp() })
+      .catch(() => setMsg("השליחה למנהל נכשלה"));
+    setNotFound(null);
+    setMsg("נשלח למנהל");
+    setMode("scanProd");
+  };
 
   const existing = useMemo(
     () => (product && location ? counts.find((c) => c.id === countId(location, product.sku)) : undefined),
@@ -126,7 +146,9 @@ export default function Counting({ me, area, onRelease }: Props) {
           </div>
         </Notice>
       )}
-      {notFound && <Notice kind="error">⚠️ ברקוד לא נמצא בקטלוג: {notFound}</Notice>}
+      {notFound && (location
+        ? <UnknownForm barcode={notFound} onSend={sendUnknown} onCancel={() => setNotFound(null)} />
+        : <Notice kind="error">⚠️ ברקוד לא נמצא בקטלוג: {notFound}</Notice>)}
 
       {mode === "qty" && product && location ? (
         <QuantityForm product={product} location={location} existing={existing}
@@ -150,6 +172,7 @@ export default function Counting({ me, area, onRelease }: Props) {
               <li key={p.sku}><Button block variant="secondary" onClick={() => pick(p)}>{p.description || p.sku} · {p.sku}</Button></li>
             ))}
           </ul>
+          {pendingHere > 0 && <Notice kind="warning">ממתינים למנהל ({pendingHere})</Notice>}
           <h3 style={{ margin: 0 }}>נספרו במיקום ({counts.length})</h3>
           <ul className="w-list">
             {counts.map((c) => (
@@ -180,6 +203,27 @@ function ManualEntry({ label, onSubmit }: { label: string; onSubmit: (v: string)
     <form className="w-row" onSubmit={(e) => { e.preventDefault(); if (v.trim()) { onSubmit(v.trim()); setV(""); } }}>
       <input className="w-input-ltr" placeholder={label} value={v} onChange={(e) => setV(e.target.value)} />
       <Button type="submit" variant="secondary" style={{ flex: "none" }}>אישור</Button>
+    </form>
+  );
+}
+
+function UnknownForm({ barcode, onSend, onCancel }: {
+  barcode: string; onSend: (barcode: string, description: string, quantity: number) => void; onCancel: () => void;
+}) {
+  const [desc, setDesc] = useState("");
+  const [qty, setQty] = useState("1");
+  const n = Number(qty);
+  const valid = Number.isFinite(n) && n > 0;
+  return (
+    <form className="card" style={{ display: "flex", flexDirection: "column", gap: 10 }}
+      onSubmit={(e) => { e.preventDefault(); if (valid) onSend(barcode, desc.trim(), n); }}>
+      <Notice kind="warning">ברקוד לא נמצא בקטלוג — נשלח למנהל<br /><b dir="ltr">{barcode}</b></Notice>
+      <label>תיאור (אופציונלי)<input value={desc} onChange={(e) => setDesc(e.target.value)} /></label>
+      <label>כמות (יחידות)<input type="number" inputMode="numeric" min={1} value={qty} onChange={(e) => setQty(e.target.value)} /></label>
+      <div className="w-row">
+        <Button type="submit" disabled={!valid}>שלח למנהל</Button>
+        <Button type="button" variant="secondary" onClick={onCancel}>ביטול</Button>
+      </div>
     </form>
   );
 }

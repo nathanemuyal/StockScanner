@@ -1,5 +1,5 @@
 import * as XLSX from "xlsx";
-import type { CountDoc, ParseError, Product } from "../types";
+import type { CountDoc, ParseError, Product, UnknownItem } from "../types";
 
 export const H = {
   sku: "מקט",
@@ -110,7 +110,7 @@ function fmtDate(ts: unknown): string {
  * Export workbook: original columns (+extras) followed by count columns.
  * Product counted at N locations -> N rows; uncounted products unchanged.
  */
-export function buildExportWorkbook(products: Product[], counts: CountDoc[]): ArrayBuffer {
+export function buildExportWorkbook(products: Product[], counts: CountDoc[], unknown: UnknownItem[] = []): ArrayBuffer {
   const bySku = new Map<string, CountDoc[]>();
   for (const c of counts) {
     const l = bySku.get(c.sku);
@@ -161,6 +161,17 @@ export function buildExportWorkbook(products: Product[], counts: CountDoc[]): Ar
   const wb = XLSX.utils.book_new();
   wb.Workbook = { Views: [{ RTL: true }] };
   XLSX.utils.book_append_sheet(wb, ws, "ספירה");
+  const open = unknown.filter((u) => u.status === "open");
+  if (open.length > 0) {
+    const uRows: (string | number)[][] = [["ברקוד", "תיאור", "כמות", "מיקום", "עובד"]];
+    for (const u of open) uRows.push([String(u.barcode), u.description ?? "", u.quantity ?? 0, u.location ?? "", u.userName ?? ""]);
+    const uws = XLSX.utils.aoa_to_sheet(uRows);
+    for (let r = 1; r < uRows.length; r++) {
+      const cl = uws[XLSX.utils.encode_cell({ r, c: 0 })];
+      if (cl) { cl.t = "s"; cl.v = String(cl.v); delete cl.w; }
+    }
+    XLSX.utils.book_append_sheet(wb, uws, "לא מוכרים");
+  }
   return XLSX.write(wb, { type: "array", bookType: "xlsx" }) as ArrayBuffer;
 }
 

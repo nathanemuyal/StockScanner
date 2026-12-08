@@ -12,6 +12,7 @@ import JoinTab from "./JoinTab";
 import ProgressTab from "./ProgressTab";
 import ExportTab from "./ExportTab";
 import CountTab from "./CountTab";
+import UnknownTab, { UnknownBadge } from "./UnknownTab";
 import "./admin.css";
 
 const TABS = [
@@ -21,6 +22,7 @@ const TABS = [
   ["join", "QR הצטרפות", JoinTab],
   ["progress", "התקדמות", ProgressTab],
   ["count", "ספירה", CountTab],
+  ["unknown", "לא מוכרים", UnknownTab],
   ["export", "ייצוא", ExportTab],
 ] as const;
 
@@ -63,7 +65,7 @@ export default function AdminApp() {
       <Screen title="ניהול ספירה" actions={<Button variant="secondary" onClick={() => signOut(auth)}>התנתק</Button>} />
       <div className="tabs" role="tablist">
         {TABS.map(([k, label]) => (
-          <button key={k} role="tab" aria-selected={tab === k} className="tab" onClick={() => setTab(k)}>{label}</button>
+          <button key={k} role="tab" aria-selected={tab === k} className="tab" onClick={() => setTab(k)}>{label}{k === "unknown" && <UnknownBadge />}</button>
         ))}
       </div>
       <div className="admin-body"><Active /></div>
