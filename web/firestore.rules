@@ -1,0 +1,73 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() { return request.auth != null; }
+    function adminDoc() { return get(/databases/$(database)/documents/config/admins); }
+    function isAdmin() {
+      return signedIn() && exists(/databases/$(database)/documents/config/admins)
+        && request.auth.uid in adminDoc().data.uids;
+    }
+    function settings() { return get(/databases/$(database)/documents/config/settings).data; }
+    function myUser() { return get(/databases/$(database)/documents/users/$(request.auth.uid)).data; }
+    function isApproved() {
+      return signedIn()
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && myUser().status == "approved";
+    }
+
+    match /config/settings {
+      allow read: if signedIn();
+      allow write: if isAdmin();
+    }
+    match /config/{doc} {
+      allow read: if isAdmin();
+      allow write: if isAdmin();
+    }
+
+    match /catalog/{chunk} {
+      allow read: if isApproved() || isAdmin();
+      allow write: if isAdmin();
+    }
+
+    match /areas/{areaId} {
+      allow read: if isApproved() || isAdmin();
+      allow create, delete: if isAdmin();
+      allow update: if isAdmin()
+        || (isApproved() && settings().areaMode == "self"
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(["assignedUid"])
+            && (
+              // claim a free area for myself
+              (resource.data.assignedUid == null && request.resource.data.assignedUid == request.auth.uid)
+              // release my own area
+              || (resource.data.assignedUid == request.auth.uid && request.resource.data.assignedUid == null)
+            ));
+    }
+
+    match /users/{uid} {
+      allow read: if isAdmin() || (signedIn() && request.auth.uid == uid);
+      allow create: if signedIn() && request.auth.uid == uid
+        && request.resource.data.status == "pending"
+        && request.resource.data.areaId == null
+        && request.resource.data.joinToken == settings().joinToken;
+      allow update: if isAdmin()
+        || (signedIn() && request.auth.uid == uid
+            && (
+              request.resource.data.diff(resource.data).affectedKeys().hasOnly(["lastSeen"])
+              || (settings().areaMode == "self"
+                  && resource.data.status == "approved"
+                  && request.resource.data.diff(resource.data).affectedKeys().hasOnly(["lastSeen", "areaId"]))
+            ));
+      allow delete: if isAdmin();
+    }
+
+    match /counts/{countId} {
+      allow read: if isApproved() || isAdmin();
+      allow create, update: if isAdmin()
+        || (isApproved()
+            && request.resource.data.uid == request.auth.uid
+            && request.resource.data.areaId == myUser().areaId);
+      allow delete: if isAdmin() || (isApproved() && resource.data.uid == request.auth.uid);
+    }
+  }
+}

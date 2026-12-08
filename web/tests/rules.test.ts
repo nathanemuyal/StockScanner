@@ -1,0 +1,141 @@
+import { readFileSync } from "node:fs";
+import { afterAll, beforeAll, beforeEach, describe, it } from "vitest";
+import {
+  assertFails, assertSucceeds, initializeTestEnvironment, type RulesTestEnvironment,
+} from "@firebase/rules-unit-testing";
+import { deleteDoc, doc, getDoc, setDoc, serverTimestamp, updateDoc } from "firebase/firestore";
+
+let env: RulesTestEnvironment;
+const TOKEN = "tok123";
+
+beforeAll(async () => {
+  const [host, port] = (process.env.FIRESTORE_EMULATOR_HOST ?? "127.0.0.1:8080").split(":");
+  env = await initializeTestEnvironment({
+    projectId: "demo-stockscanner",
+    firestore: { rules: readFileSync("firestore.rules", "utf8"), host, port: Number(port) },
+  });
+});
+afterAll(async () => { await env?.cleanup(); });
+
+async function seed(areaMode: "assigned" | "self" = "assigned") {
+  await env.clearFirestore();
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await setDoc(doc(db, "config/admins"), { uids: ["admin"] });
+    await setDoc(doc(db, "config/settings"), { joinToken: TOKEN, areaMode, catalogVersion: 1, catalogChunks: 1 });
+    await setDoc(doc(db, "areas/a1"), { name: "A", locationPrefixes: ["A"], assignedUid: null });
+    await setDoc(doc(db, "areas/a2"), { name: "B", locationPrefixes: ["B"], assignedUid: "other" });
+    await setDoc(doc(db, "users/w1"), { name: "w", phone: "1", status: "approved", areaId: "a1", joinToken: TOKEN });
+    await setDoc(doc(db, "users/p1"), { name: "p", phone: "2", status: "pending", areaId: null, joinToken: TOKEN });
+    await setDoc(doc(db, "catalog/0"), { idx: 0, version: 1, products: [] });
+  });
+}
+const as = (uid: string) => env.authenticatedContext(uid).firestore();
+const countData = (uid: string, areaId: string | null) => ({
+  sku: "1", barcode: "1", description: "", location: "A-1", areaId, uid, userName: "w",
+  quantityType: "יחידות", packageContent: 0, packageCount: 0, looseUnits: 5, quantity: 5,
+  updatedAt: serverTimestamp(),
+});
+
+describe("users", () => {
+  beforeEach(() => seed());
+  const newUser = (token: string, status = "pending") =>
+    ({ name: "n", phone: "1", status, areaId: null, joinToken: token, createdAt: serverTimestamp() });
+
+  it("creates pending user with right token", async () => {
+    await assertSucceeds(setDoc(doc(as("new1"), "users/new1"), newUser(TOKEN)));
+  });
+  it("rejects wrong token", async () => {
+    await assertFails(setDoc(doc(as("new1"), "users/new1"), newUser("bad")));
+  });
+  it("rejects creating as approved or for another uid or unauthenticated", async () => {
+    await assertFails(setDoc(doc(as("new1"), "users/new1"), newUser(TOKEN, "approved")));
+    await assertFails(setDoc(doc(as("new1"), "users/other"), newUser(TOKEN)));
+    await assertFails(setDoc(doc(env.unauthenticatedContext().firestore(), "users/new1"), newUser(TOKEN)));
+  });
+  it("worker cannot self-approve", async () => {
+    await assertFails(updateDoc(doc(as("p1"), "users/p1"), { status: "approved" }));
+    await assertSucceeds(updateDoc(doc(as("p1"), "users/p1"), { lastSeen: serverTimestamp() }));
+  });
+  it("worker cannot set own area in assigned mode", async () => {
+    await assertFails(updateDoc(doc(as("w1"), "users/w1"), { areaId: "a2" }));
+  });
+  it("worker can read only own user doc", async () => {
+    await assertSucceeds(getDoc(doc(as("w1"), "users/w1")));
+    await assertFails(getDoc(doc(as("w1"), "users/p1")));
+  });
+  it("admin approves", async () => {
+    await assertSucceeds(updateDoc(doc(as("admin"), "users/p1"), { status: "approved", areaId: "a1" }));
+  });
+});
+
+describe("counts", () => {
+  beforeEach(() => seed());
+  it("unapproved worker cannot write or read counts", async () => {
+    await assertFails(setDoc(doc(as("p1"), "counts/A-1__1"), countData("p1", null)));
+    await assertFails(getDoc(doc(as("p1"), "counts/A-1__1")));
+  });
+  it("approved worker writes in own area with own uid", async () => {
+    await assertSucceeds(setDoc(doc(as("w1"), "counts/A-1__1"), countData("w1", "a1")));
+  });
+  it("rejects wrong area or wrong uid", async () => {
+    await assertFails(setDoc(doc(as("w1"), "counts/A-1__1"), countData("w1", "a2")));
+    await assertFails(setDoc(doc(as("w1"), "counts/A-1__1"), countData("someone", "a1")));
+  });
+  it("delete: own record or admin only", async () => {
+    await setDoc(doc(as("w1"), "counts/A-1__1"), countData("w1", "a1"));
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      const adb = ctx.firestore();
+      await setDoc(doc(adb, "users/w2"), { name: "x", phone: "3", status: "approved", areaId: "a1", joinToken: TOKEN });
+      await setDoc(doc(adb, "counts/A-1__2"), countData("w2", "a1"));
+    });
+    await assertFails(deleteDoc(doc(as("w1"), "counts/A-1__2")));
+    await assertSucceeds(deleteDoc(doc(as("w1"), "counts/A-1__1")));
+    await assertSucceeds(deleteDoc(doc(as("admin"), "counts/A-1__2")));
+  });
+});
+
+describe("config / catalog / areas", () => {
+  beforeEach(() => seed());
+  it("worker cannot write catalog or config", async () => {
+    await assertFails(setDoc(doc(as("w1"), "catalog/0"), { idx: 0, version: 2, products: [] }));
+    await assertFails(updateDoc(doc(as("w1"), "config/settings"), { joinToken: "x" }));
+    await assertFails(setDoc(doc(as("w1"), "config/admins"), { uids: ["w1"] }));
+  });
+  it("signed-in can read settings; only approved read catalog", async () => {
+    await assertSucceeds(getDoc(doc(as("p1"), "config/settings")));
+    await assertFails(getDoc(doc(as("p1"), "catalog/0")));
+    await assertSucceeds(getDoc(doc(as("w1"), "catalog/0")));
+    await assertFails(getDoc(doc(env.unauthenticatedContext().firestore(), "config/settings")));
+  });
+  it("admin can do all", async () => {
+    const db = as("admin");
+    await assertSucceeds(setDoc(doc(db, "catalog/0"), { idx: 0, version: 2, products: [] }));
+    await assertSucceeds(updateDoc(doc(db, "config/settings"), { areaMode: "self" }));
+    await assertSucceeds(setDoc(doc(db, "areas/a3"), { name: "C", locationPrefixes: [], assignedUid: "w1" }));
+    await assertSucceeds(setDoc(doc(db, "counts/X__1"), countData("admin", "a1")));
+    await assertSucceeds(deleteDoc(doc(db, "areas/a3")));
+  });
+  it("worker cannot touch areas in assigned mode", async () => {
+    await assertFails(updateDoc(doc(as("w1"), "areas/a1"), { assignedUid: "w1" }));
+  });
+});
+
+describe("self area mode", () => {
+  beforeEach(() => seed("self"));
+  it("worker claims a free area and releases own", async () => {
+    await assertSucceeds(updateDoc(doc(as("w1"), "areas/a1"), { assignedUid: "w1" }));
+    await assertSucceeds(updateDoc(doc(as("w1"), "areas/a1"), { assignedUid: null }));
+  });
+  it("worker cannot take or release someone else's area, or rename", async () => {
+    await assertFails(updateDoc(doc(as("w1"), "areas/a2"), { assignedUid: "w1" }));
+    await assertFails(updateDoc(doc(as("w1"), "areas/a2"), { assignedUid: null }));
+    await assertFails(updateDoc(doc(as("w1"), "areas/a1"), { name: "hack" }));
+    await assertFails(updateDoc(doc(as("w1"), "areas/a1"), { assignedUid: "admin" }));
+  });
+  it("worker sets own areaId; pending cannot", async () => {
+    await assertSucceeds(updateDoc(doc(as("w1"), "users/w1"), { areaId: "a1" }));
+    await assertFails(updateDoc(doc(as("p1"), "users/p1"), { areaId: "a1" }));
+    await assertFails(updateDoc(doc(as("w1"), "users/w1"), { status: "blocked", areaId: "a1" }));
+  });
+});

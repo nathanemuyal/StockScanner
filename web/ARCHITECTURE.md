@@ -1,0 +1,100 @@
+# Stock Scanner Cloud (web) — architecture spec
+
+Browser app (iPhone Safari + Android Chrome) for 15 workers + 1 admin counting stock
+together, synced live through Firebase (free Spark plan — NO Cloud Functions, NO Cloud
+Storage; only Auth + Firestore + Hosting). The native Android app in `app/` is untouched.
+
+All UI text is **Hebrew, RTL** (`<html dir="rtl" lang="he">`). Mobile-first, big touch targets.
+
+## Stack
+- Vite + React 18 + TypeScript, in `web/`. Firebase JS SDK v10 (modular).
+- Excel: `xlsx` (SheetJS) for import/export in the browser.
+- Barcode scanning: `barcode-detector` npm polyfill (zxing-wasm; works on iOS Safari) over
+  `getUserMedia` (rear camera). Formats: qr_code, data_matrix, ean_13, ean_8, upc_a, upc_e,
+  code_128, code_39, itf.
+- QR display in admin: `qrcode` npm package.
+- Tests: Vitest for pure logic; Firestore rules tested with `@firebase/rules-unit-testing`
+  against the Firestore emulator (`firebase-tools` as devDependency, run via `npx`).
+
+## Roles & auth
+- **Admin ("master user")**: Firebase Email/Password account. Admin uid(s) listed in
+  `config/admins` doc `{ uids: string[] }` (created once by hand / setup script).
+- **Worker**: Firebase **Anonymous** auth. Joins by scanning a QR → URL
+  `https://<host>/join?t=<joinToken>`. Enters name + phone → creates `users/{uid}` with
+  `status: "pending"`. Admin approves → `"approved"` (or `"blocked"`). Worker waits on a
+  "waiting for approval" screen that listens live and continues automatically.
+  Anonymous session persists in the browser (IndexedDB) so the worker stays logged in.
+
+## Firestore data model
+```
+config/admins      { uids: string[] }
+config/settings    { joinToken: string, areaMode: "assigned" | "self",
+                     catalogVersion: number, catalogChunks: number,
+                     catalogFileName: string, catalogUploadedAt: Timestamp }
+catalog/{chunkIdx} { idx: number, version: number, products: Product[] }   // ≤ 400 products/chunk
+areas/{areaId}     { name: string, locationPrefixes: string[], assignedUid: string | null,
+                     createdAt }
+users/{uid}        { name, phone, status: "pending"|"approved"|"blocked",
+                     areaId: string | null, joinToken, createdAt, lastSeen }
+counts/{countId}   { sku, barcode, description, location, areaId, uid, userName,
+                     quantityType: "יחידות"|"חבילות"|"משולב", packageContent, packageCount,
+                     looseUnits, quantity, updatedAt: serverTimestamp }
+```
+- `Product` = `{ sku, barcode, description, location, extra: Record<string,string> }`
+  (`extra` keeps every other column of the original Excel so export can round-trip it).
+  `sku` (מקט) is ALWAYS a string — never lose leading zeros.
+- Catalog is chunked (not one doc per product) to stay far below the free-tier read quota:
+  a worker loads all chunks once per `catalogVersion` and caches them (Firestore persistent
+  cache). Upload of a new Excel: write chunks with `version = old+1`, then bump
+  `config/settings.catalogVersion`/`catalogChunks`, then delete stale chunks.
+- `countId` = `${location}__${sku}` (deterministic) — the same product at the same shelf is
+  one record; a second worker counting it overwrites (last-write-wins, `userName` shows who).
+- `quantity` is always the total units: units → quantity; packages → packageContent*packageCount;
+  mixed → packageContent*packageCount + looseUnits.
+
+## Excel columns (Hebrew headers, first sheet, header row 1)
+Required: `מקט`, `ברקוד`. Optional: `תאור`, `מיקום`. Export adds/overwrites:
+`מיקום`, `סוג כמות`, `תכולת אריזה`, `כמות אריזות`, `יחידות בודדות`, `כמות יחידות`,
+`נספר בתאריך`, `נספר ע"י`. A product counted at N locations → N rows in export.
+Uncounted products are exported unchanged.
+
+## Areas
+- `areaMode = "assigned"`: admin assigns an area to each worker; worker sees only that area.
+- `areaMode = "self"`: worker picks an area from the list (one worker per area —
+  taken areas are shown disabled; worker can release theirs).
+- Admin toggles the mode in the panel. An area may define `locationPrefixes`; when a worker
+  scans a shelf QR outside their area's prefixes, show a warning (allow override).
+
+## Security rules (summary — `web/firestore.rules`)
+- `isAdmin()` = uid in `config/admins.uids`.
+- `config/*`, `catalog/*`, `areas/*` write: admin only. `config/settings` read: any signed-in
+  user (needed to validate joinToken). `catalog`, `areas` read: approved users + admin.
+- `users/{uid}` create: self only, `status == "pending"`, `joinToken` equals
+  `config/settings.joinToken`. Update by self: only `lastSeen`, and `areaId` when areaMode
+  is `self`. Admin: full write. Read: self or admin. (Workers in self mode need to see which
+  areas are taken → that comes from `areas/{id}.assignedUid`, which a worker in self mode may
+  set to own uid / clear if it is own uid or null.)
+- `counts/*` read/write: approved users (write must set `uid == request.auth.uid`, `areaId ==`
+  own user doc's `areaId`) + admin full. Delete: admin, or the worker who wrote it.
+
+## Layout of `web/`
+```
+web/
+  index.html, vite.config.ts, package.json, tsconfig.json
+  firebase.json, .firebaserc, firestore.rules, firestore.indexes.json
+  .env.example                      # VITE_FIREBASE_* keys
+  src/
+    firebase.ts                     # init app/auth/db (persistent cache), emulator switch
+    types.ts                        # all shared types above
+    lib/excel.ts                    # parse Excel -> Product[], build export workbook
+    lib/catalog.ts                  # upload (admin) / load+index by barcode & sku (worker)
+    lib/quantity.ts                 # total-units calc
+    lib/areas.ts                    # prefix matching
+    main.tsx, App.tsx               # router: /join, /, /admin
+    worker/...                      # worker screens (agent B)
+    admin/...                       # admin screens (agent C)
+    ui/...                          # shared small components + RTL styles
+  tests/                            # vitest + rules tests
+```
+Local dev: `npm run dev` with `VITE_USE_EMULATOR=1` + `npx firebase emulators:start`
+(auth + firestore, project id `demo-stockscanner`), so everything runs without a real project.
