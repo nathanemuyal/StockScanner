@@ -1,25 +1,46 @@
 import { collection, doc, getDocs, getDoc, getDocFromCache, getDocsFromCache, query, where, writeBatch, serverTimestamp } from "firebase/firestore";
 import { db } from "../firebase";
 import type { ExtraProductDoc } from "../types";
-import type { CatalogChunk, Product, SettingsConfig } from "../types";
+import type { BarcodeInfo, CatalogChunk, Product, SettingsConfig } from "../types";
 
 export const CHUNK_SIZE = 400;
+
+/** One row of Android's barcodes table: a barcode, its sku and what a scan of it means. */
+export interface BarcodeRow extends BarcodeInfo { sku: string }
 
 export interface Catalog {
   version: number;
   list: Product[];
   byBarcode: Map<string, Product>;
   bySku: Map<string, Product>;
+  /** barcode -> packaging meaning (role/content); plain products are בודד/0 */
+  info: Map<string, BarcodeInfo>;
+  /** Android barcodes table in id order: sheet rows, then primary codes, then admin aliases */
+  barcodeRows: BarcodeRow[];
 }
 
 export function indexCatalog(list: Product[], version = 0): Catalog {
   const byBarcode = new Map<string, Product>();
   const bySku = new Map<string, Product>();
+  const info = new Map<string, BarcodeInfo>();
+  const rows: BarcodeRow[] = [];
+  // the barcodes sheet first (it states ownership outright), primary codes only fill gaps (insert IGNORE)
+  const sheet: BarcodeRow[] = [];
   for (const p of list) {
-    bySku.set(p.sku, p);
-    byBarcode.set(p.barcode, p);
+    if (!bySku.has(p.sku)) bySku.set(p.sku, p); // first row of a sku, like Android lookupFor
+    for (const b of p.barcodes ?? []) sheet.push({ ...b, sku: p.sku });
   }
-  return { version, list, byBarcode, bySku };
+  sheet.sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0));
+  const add = (r: BarcodeRow) => {
+    if (!r.barcode || info.has(r.barcode)) return;
+    const owner = bySku.get(r.sku);
+    info.set(r.barcode, { barcode: r.barcode, role: r.role, content: r.content });
+    if (owner) byBarcode.set(r.barcode, owner);
+    rows.push(r);
+  };
+  for (const r of sheet) add(r);
+  for (const p of list) if (p.barcode) add({ barcode: p.barcode, sku: p.sku, role: "בודד", content: 0 });
+  return { version, list, byBarcode, bySku, info, barcodeRows: rows };
 }
 
 /**
@@ -72,32 +93,36 @@ export async function uploadCatalog(
   return { version, chunks: chunks.length };
 }
 
-/** Admin-managed additions on top of the chunked catalog (not versioned). */
-export function applyOverlay(base: Catalog, aliases: Map<string, string>, extras: Product[]): Catalog {
-  if (aliases.size === 0 && extras.length === 0) return base;
-  const list = [...base.list, ...extras.filter((e) => !base.bySku.has(e.sku))];
+/** Admin-managed additions on top of the chunked catalog (not versioned). aliases = [barcode, sku] in creation order. */
+export function applyOverlay(base: Catalog, aliases: [string, string][], extras: Product[]): Catalog {
+  if (aliases.length === 0 && extras.length === 0) return base;
+  const fresh = extras.filter((e) => !base.bySku.has(e.sku));
+  const list = [...base.list, ...fresh];
   const bySku = new Map(base.bySku);
   const byBarcode = new Map(base.byBarcode);
-  for (const e of extras) {
-    if (base.bySku.has(e.sku)) continue;
-    bySku.set(e.sku, e);
-    if (e.barcode) byBarcode.set(e.barcode, e);
-  }
-  for (const [barcode, sku] of aliases) {
+  const info = new Map(base.info);
+  const barcodeRows = [...base.barcodeRows];
+  const add = (barcode: string, sku: string) => {
+    if (!barcode || info.has(barcode)) return;
+    info.set(barcode, { barcode, role: "בודד", content: 0 });
     const p = bySku.get(sku);
-    if (p && !byBarcode.has(barcode)) byBarcode.set(barcode, p);
-  }
-  return { version: base.version, list, byBarcode, bySku };
+    if (p) byBarcode.set(barcode, p);
+    barcodeRows.push({ barcode, sku, role: "בודד", content: 0 });
+  };
+  for (const e of fresh) { bySku.set(e.sku, e); add(e.barcode, e.sku); }
+  for (const [barcode, sku] of aliases) add(barcode, sku);
+  return { version: base.version, list, byBarcode, bySku, info, barcodeRows };
 }
 
-async function loadOverlay(): Promise<{ aliases: Map<string, string>; extras: Product[] }> {
+async function loadOverlay(): Promise<{ aliases: [string, string][]; extras: Product[] }> {
   const read = async (name: string) => {
     const ref = collection(db, name);
     try { return (await getDocs(ref)).docs; } catch { try { return (await getDocsFromCache(ref)).docs; } catch { return []; } }
   };
   const [a, e] = await Promise.all([read("barcodeAliases"), read("extraProducts")]);
-  const aliases = new Map<string, string>();
-  for (const d of a) { const sku = (d.data() as { sku?: string }).sku; if (sku) aliases.set(d.id, sku); }
+  const ts = (d: (typeof a)[number]) => (d.data() as { createdAt?: { toMillis(): number } }).createdAt?.toMillis?.() ?? Infinity;
+  const aliases: [string, string][] = [...a].sort((x, y) => ts(x) - ts(y))
+    .flatMap((d) => { const sku = (d.data() as { sku?: string }).sku; return sku ? [[d.id, sku] as [string, string]] : []; });
   const extras = e.map((d) => {
     const x = d.data() as Partial<ExtraProductDoc>;
     return { sku: x.sku ?? d.id, barcode: x.barcode ?? "", description: x.description ?? "", location: x.location ?? "", extra: x.extra ?? {} } as Product;

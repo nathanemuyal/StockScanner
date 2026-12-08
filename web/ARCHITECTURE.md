@@ -42,8 +42,8 @@ areas/{areaId}     { name: string, locationPrefixes: string[], assignedUid: stri
 users/{uid}        { name, phone, status: "pending"|"approved"|"blocked",
                      areaId: string | null, joinToken, createdAt, lastSeen }
 counts/{countId}   { sku, barcode, description, location, areaId, uid, userName,
-                     quantityType: "יחידות"|"חבילות"|"משולב", packageContent, packageCount,
-                     looseUnits, quantity, updatedAt: serverTimestamp }
+                     quantityType: "יחידות"|"אריזות"|"מעורב" (Android strings), packageContent, packageCount,
+                     looseUnits, quantity, createdAt (first count = Android rowOrder), updatedAt }
 unknownItems/{id}  { barcode, description, quantity, location, areaId, uid, userName,
                      status: "open"|"linked"|"added"|"rejected", sku?, createdAt }
 barcodeAliases/{barcode} { sku, createdAt }                                  // admin only write
@@ -55,22 +55,24 @@ extraProducts/{sku}      { sku, barcode, description, location, extra }      // 
   + count) or rejects it. `loadCatalog()` merges aliases/extraProducts over the chunked catalog;
   export includes extra products plus a "לא מוכרים" sheet of still-open items.
 - `Product` = `{ sku, barcode, description, location, extra: Record<string,string> }`
-  (`extra` keeps every other column of the original Excel so export can round-trip it).
+  (`extra` keeps every other column of the original Excel). Optional `barcodes: {barcode, role, content, seq}[]`
+  = rows of the "ברקודים כפולים" sheet (Android BarcodeEntity), indexed in `loadCatalog` (`byBarcode`, `info`, `barcodeRows`).
   `sku` (מקט) is ALWAYS a string — never lose leading zeros.
 - Catalog is chunked (not one doc per product) to stay far below the free-tier read quota:
   a worker loads all chunks once per `catalogVersion` and caches them (Firestore persistent
   cache). Upload of a new Excel: write chunks with `version = old+1`, then bump
   `config/settings.catalogVersion`/`catalogChunks`, then delete stale chunks.
-- `countId` = `${location}__${sku}` (deterministic) — the same product at the same shelf is
-  one record; a second worker counting it overwrites (last-write-wins, `userName` shows who).
+- `countId` = `${location}__${sku}__${barcode}` (lib/counts.ts, like Android's (sku, location, barcode) row; a package
+  and a unit barcode on one shelf are two rows). Old `${location}__${sku}` docs are still read. A second worker
+  counting the same row overwrites it (last-write-wins). Scanning a מקט instead of a barcode counts under the primary barcode.
 - `quantity` is always the total units: units → quantity; packages → packageContent*packageCount;
   mixed → packageContent*packageCount + looseUnits.
 
-## Excel columns (Hebrew headers, first sheet, header row 1)
-Required: `מקט`, `ברקוד`. Optional: `תאור`, `מיקום`. Export adds/overwrites:
-`מיקום`, `סוג כמות`, `תכולת אריזה`, `כמות אריזות`, `יחידות בודדות`, `כמות יחידות`,
-`נספר בתאריך`, `נספר ע"י`. A product counted at N locations → N rows in export.
-Uncounted products are exported unchanged.
+## Excel (parity with the Android app — spec at the top of `lib/excel.ts`)
+Import: first sheet `מקט`, `ברקוד` required (`תאור`, `מיקום` optional); optional 2nd sheet "ברקודים כפולים"
+(`מקט`, `ברקוד`, `תפקיד`, `תכולה`). Export (admin ExportTab) downloads two files:
+`<date>_<base>_original_locations_quantities.xlsx` (Sheet1 detail + "סיכום" identical to Android, plus web-only
+"לפי מיקום" and "לא מוכרים") and `<date>_<base>_original_multiple_barcodes.xlsx`. Only counted rows are written.
 
 ## Areas
 - `areaMode = "assigned"`: admin assigns an area to each worker; worker sees only that area.

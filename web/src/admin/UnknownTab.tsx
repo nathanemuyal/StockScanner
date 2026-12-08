@@ -4,7 +4,7 @@ import { db } from "../firebase";
 import Button from "../ui/Button";
 import { Notice } from "../ui/Notice";
 import { loadCatalog, type Catalog } from "../lib/catalog";
-import { countId } from "../worker/logic";
+import { buildCountData, countId, unitsQuantity } from "../lib/counts";
 import type { CountDoc, Product, UnknownItem } from "../types";
 
 type Row = UnknownItem & { id: string };
@@ -27,20 +27,18 @@ export function UnknownBadge() {
   return n > 0 ? <span className="badge" style={{ marginInlineStart: 6, background: "var(--danger, #c62828)", color: "#fff", borderRadius: 999, padding: "0 7px" }}>{n}</span> : null;
 }
 
-/** Add the item's quantity to counts/{location__sku} (creating it if missing). */
-export async function writeCount(item: UnknownItem, sku: string, barcode: string, description: string) {
-  const ref = doc(db, "counts", countId(item.location, sku));
+/** Add the item's quantity to counts/{location__sku__barcode} (creating it if missing); the row is keyed by the scanned barcode. */
+export async function writeCount(item: UnknownItem, sku: string, description: string) {
+  const ref = doc(db, "counts", countId(item.location, sku, item.barcode));
   await runTransaction(db, async (tx) => {
     const snap = await tx.get(ref);
-    const prev = snap.exists() ? (snap.data() as CountDoc).quantity ?? 0 : 0;
-    const total = prev + item.quantity;
     const base = snap.exists() ? (snap.data() as CountDoc) : null;
-    tx.set(ref, {
-      sku, barcode: base?.barcode || barcode, description: base?.description || description, location: item.location,
+    // an existing row of another type (e.g. packages) is replaced by the summed units, like a units recount
+    const total = (base?.quantity ?? 0) + item.quantity;
+    tx.set(ref, buildCountData({
+      sku, barcode: item.barcode, description: base?.description || description, location: item.location,
       areaId: item.areaId ?? null, uid: base?.uid ?? item.uid, userName: base?.userName ?? item.userName,
-      quantityType: "יחידות", packageContent: 0, packageCount: 0, looseUnits: total, quantity: total,
-      updatedAt: serverTimestamp(),
-    });
+    }, unitsQuantity(total), base?.createdAt));
   });
 }
 
@@ -79,13 +77,13 @@ function ItemCard({ row, catalog, onError }: { row: Row; catalog: Catalog | null
   };
   const link = (p: Product) => run(async () => {
     await setDoc(doc(db, "barcodeAliases", row.barcode), { sku: p.sku, createdAt: serverTimestamp() });
-    await writeCount(row, p.sku, p.barcode || row.barcode, p.description);
+    await writeCount(row, p.sku, p.description);
     await updateDoc(itemRef, { status: "linked", sku: p.sku });
   });
   const add = (sku: string, description: string) => run(async () => {
     if ((await getDoc(doc(db, "extraProducts", sku))).exists() || catalog?.bySku.has(sku)) throw new Error("המקט כבר קיים");
     await setDoc(doc(db, "extraProducts", sku), { sku, barcode: row.barcode, description, location: "", extra: {} });
-    await writeCount(row, sku, row.barcode, description);
+    await writeCount(row, sku, description);
     await updateDoc(itemRef, { status: "added", sku });
   });
   const reject = () => run(() => updateDoc(itemRef, { status: "rejected" }));

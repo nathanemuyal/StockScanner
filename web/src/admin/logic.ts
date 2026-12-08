@@ -20,11 +20,6 @@ export function parsePrefixes(s: string): string[] {
   return s.split(",").map((x) => x.trim()).filter(Boolean);
 }
 
-export function exportFileName(d = new Date()): string {
-  const p = (n: number) => String(n).padStart(2, "0");
-  return `ספירה_${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}.xlsx`;
-}
-
 /** pending first, then approved, then blocked; by name inside each group */
 export function sortUsers(users: UserDoc[]): UserDoc[] {
   const rank = { pending: 0, approved: 1, blocked: 2 } as const;

@@ -9,7 +9,7 @@ import Button from "../ui/Button";
 import { Notice, Toast } from "../ui/Notice";
 import Scanner, { LOCATION_FORMATS, PRODUCT_FORMATS } from "./Scanner";
 import QuantityForm from "./QuantityForm";
-import { countId } from "./logic";
+import { buildCountData, countId, legacyCountId, type CountQuantity } from "../lib/counts";
 import "./worker.css";
 
 type Mode = "idle" | "scanLoc" | "scanProd" | "search" | "qty";
@@ -23,6 +23,7 @@ export default function Counting({ me, area, onRelease }: Props) {
   const [pendingLoc, setPendingLoc] = useState<string | null>(null); // outside-area warning
   const [mode, setMode] = useState<Mode>("idle");
   const [product, setProduct] = useState<Product | null>(null);
+  const [barcode, setBarcode] = useState(""); // the code actually scanned: the row is keyed by it, like Android
   const [counts, setCounts] = useState<(CountDoc & { id: string })[]>([]);
   const [areaTotal, setAreaTotal] = useState(0);
   const [msg, setMsg] = useState<string | null>(null);
@@ -73,8 +74,14 @@ export default function Counting({ me, area, onRelease }: Props) {
   };
 
   const existing = useMemo(
-    () => (product && location ? counts.find((c) => c.id === countId(location, product.sku)) : undefined),
-    [counts, product, location],
+    () => {
+      if (!product || !location) return undefined;
+      const id = countId(location, product.sku, barcode);
+      return counts.find((c) => c.id === id)
+        // doc written before the per-barcode id: same row when its barcode matches
+        ?? counts.find((c) => c.id === legacyCountId(location, product.sku) && (c.barcode ?? "") === barcode);
+    },
+    [counts, product, location, barcode],
   );
 
   const onLocation = (v: string) => {
@@ -82,11 +89,14 @@ export default function Counting({ me, area, onRelease }: Props) {
     if (!locationInArea(v, area)) setPendingLoc(v); else setLocation(v);
   };
 
-  const pick = (p: Product) => { setProduct(p); setNotFound(null); setMode("qty"); };
+  const pick = (p: Product, code = p.barcode) => { setProduct(p); setBarcode(code); setNotFound(null); setMode("qty"); };
 
   const onBarcode = (code: string) => {
-    const p = catalog?.byBarcode.get(code) ?? catalog?.bySku.get(code);
-    if (p) return pick(p);
+    const byCode = catalog?.byBarcode.get(code);
+    if (byCode) return pick(byCode, code);
+    // not a barcode but a מקט: find the product, count under its primary barcode
+    const bySku = catalog?.bySku.get(code);
+    if (bySku) return pick(bySku);
     setMode("idle");
     setNotFound(code);
   };
@@ -103,15 +113,16 @@ export default function Counting({ me, area, onRelease }: Props) {
       .slice(0, 30);
   }, [catalog, text]);
 
-  const save = async (q: Pick<CountDoc, "quantityType" | "packageContent" | "packageCount" | "looseUnits" | "quantity">) => {
+  const save = async (q: CountQuantity) => {
     if (!product || !location) return;
-    const data: CountDoc = {
-      sku: product.sku, barcode: product.barcode, description: product.description, location,
-      areaId: me.areaId, uid: me.uid, userName: me.name, ...q,
-    };
+    const data = buildCountData({
+      sku: product.sku, barcode, description: product.description, location,
+      areaId: me.areaId, uid: me.uid, userName: me.name,
+    }, q, existing?.createdAt);
     // offline, setDoc resolves only on server ack: do not block the UI on it
-    setDoc(doc(db, "counts", countId(location, product.sku)), { ...data, updatedAt: serverTimestamp() })
+    setDoc(doc(db, "counts", countId(location, product.sku, barcode)), data)
       .catch(() => setMsg("השמירה נכשלה"));
+    if (existing && existing.id !== countId(location, product.sku, barcode)) deleteDoc(doc(db, "counts", existing.id)).catch(() => undefined);
     setMsg("נשמר");
     setProduct(null);
     setText("");
@@ -123,6 +134,7 @@ export default function Counting({ me, area, onRelease }: Props) {
   };
 
   const edit = (c: CountDoc) => {
+    setBarcode(c.barcode ?? "");
     setProduct(catalog?.bySku.get(c.sku) ?? { sku: c.sku, barcode: c.barcode, description: c.description, location: c.location, extra: {} });
     setMode("qty");
   };
@@ -151,7 +163,7 @@ export default function Counting({ me, area, onRelease }: Props) {
         : <Notice kind="error">⚠️ ברקוד לא נמצא בקטלוג: {notFound}</Notice>)}
 
       {mode === "qty" && product && location ? (
-        <QuantityForm product={product} location={location} existing={existing}
+        <QuantityForm product={product} location={location} barcode={barcode} info={catalog.info.get(barcode)} existing={existing}
           onSave={save} onCancel={() => { setProduct(null); setMode("idle"); }} />
       ) : !location ? (
         <>

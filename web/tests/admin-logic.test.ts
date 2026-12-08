@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { computeStats, exportFileName, generateJoinToken, lastCounts, parsePrefixes, searchCounts, sortUsers } from "../src/admin/logic";
+import { computeStats, generateJoinToken, lastCounts, parsePrefixes, searchCounts, sortUsers } from "../src/admin/logic";
 import type { CountDoc, UserDoc } from "../src/types";
 
 const ts = (ms: number) => ({ toMillis: () => ms, toDate: () => new Date(ms) }) as never;
@@ -22,7 +22,6 @@ describe("generateJoinToken", () => {
 
 describe("helpers", () => {
   it("parsePrefixes", () => expect(parsePrefixes(" A-, B- ,,C")).toEqual(["A-", "B-", "C"]));
-  it("exportFileName", () => expect(exportFileName(new Date(2026, 0, 5))).toBe("ספירה_2026-01-05.xlsx"));
   it("sortUsers: pending first", () => {
     const u = (name: string, status: UserDoc["status"]) => ({ uid: name, name, status }) as UserDoc;
     expect(sortUsers([u("ב", "approved"), u("ג", "blocked"), u("א", "pending")]).map((x) => x.status)).toEqual(["pending", "approved", "blocked"]);

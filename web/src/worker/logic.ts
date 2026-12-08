@@ -1,4 +1,6 @@
 /** Pure helpers for the worker side. */
+import { countId } from "../lib/counts";
+export { countId };
 
 /** Israeli mobile 05X-XXXXXXX -> "05XXXXXXXXX" digits; accepts +972/972 prefixes. Returns null if invalid. */
 export function normalizePhone(input: string): string | null {
@@ -8,8 +10,7 @@ export function normalizePhone(input: string): string | null {
   return /^05\d{8}$/.test(d) ? d : null;
 }
 
-/** Deterministic count document id: one record per product per shelf. */
-export const countId = (location: string, sku: string) => `${location}__${sku}`.replace(/\//g, "_");
+
 
 /** Accepts a value only after it was seen on `need` consecutive frames. */
 export function createConsensus(need = 2) {

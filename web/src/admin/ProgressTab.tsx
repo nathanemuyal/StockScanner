@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
-import { deleteDoc, doc, serverTimestamp, updateDoc } from "firebase/firestore";
+import { deleteDoc, doc, updateDoc } from "firebase/firestore";
+import { unitsPatch } from "../lib/counts";
 import { db } from "../firebase";
 import Button from "../ui/Button";
 import { Notice } from "../ui/Notice";
@@ -17,7 +18,7 @@ export default function ProgressTab() {
     const v = prompt(`כמות יחידות חדשה עבור ${c.sku} ב-${c.location}`, String(c.quantity));
     const n = v === null ? NaN : Number(v);
     if (!Number.isFinite(n) || n < 0) return;
-    run(() => updateDoc(doc(db, "counts", c.id), { quantity: n, quantityType: "יחידות", packageContent: 0, packageCount: 0, looseUnits: 0, updatedAt: serverTimestamp() }));
+    run(() => updateDoc(doc(db, "counts", c.id), unitsPatch(n)));
   };
   const del = (c: CountRow) => confirm("למחוק את הספירה?") && run(() => deleteDoc(doc(db, "counts", c.id)));
 

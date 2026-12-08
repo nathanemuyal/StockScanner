@@ -16,10 +16,10 @@ describe("normalizePhone", () => {
 
 describe("countId", () => {
   it("joins location and sku, keeps leading zeros", () => {
-    expect(countId("A-01", "00123")).toBe("A-01__00123");
+    expect(countId("A-01", "00123", "729")).toBe("A-01__00123__729");
   });
   it("never contains a slash", () => {
-    expect(countId("A/1", "x")).not.toContain("/");
+    expect(countId("A/1", "x", "b")).not.toContain("/");
   });
 });
 

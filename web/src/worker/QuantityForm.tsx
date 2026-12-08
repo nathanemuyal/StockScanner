@@ -1,28 +1,48 @@
 import { useState } from "react";
-import type { CountDoc, Product, QuantityType } from "../types";
-import { totalUnits } from "../lib/quantity";
+import type { BarcodeInfo, CountDoc, Product, QuantityType } from "../types";
+import { QUANTITY_TYPES, TYPE_MIXED, TYPE_PACKAGE, TYPE_UNITS, normalizeType, totalUnits } from "../lib/quantity";
 import Button from "../ui/Button";
 import { Notice } from "../ui/Notice";
 import { parseQty } from "./logic";
 
-const TYPES: QuantityType[] = ["יחידות", "חבילות", "משולב"];
+const TYPES = QUANTITY_TYPES;
 const init = (n?: number) => (n ? String(n) : "");
 
 interface Props {
   product: Product;
   location: string;
+  /** the scanned barcode and what it means (role/content), like Android BarcodeEntity */
+  barcode?: string;
+  info?: BarcodeInfo;
   existing?: CountDoc;
   onSave: (q: Pick<CountDoc, "quantityType" | "packageContent" | "packageCount" | "looseUnits" | "quantity">) => Promise<void>;
   onCancel: () => void;
 }
 
 /** Quantity entry: units / packages / mixed — same rules as the Android InventoryActivity. */
-export default function QuantityForm({ product, location, existing, onSave, onCancel }: Props) {
-  const [type, setType] = useState<QuantityType>(existing?.quantityType ?? "יחידות");
-  const [units, setUnits] = useState(existing?.quantityType === "יחידות" ? String(existing.quantity) : "");
-  const [content, setContent] = useState(init(existing?.packageContent));
-  const [pkgs, setPkgs] = useState(init(existing?.packageCount));
-  const [loose, setLoose] = useState(init(existing?.looseUnits));
+/** InventoryActivity: a counted row is restored as typed; otherwise the code's role shapes the form, counting fields empty. */
+function initial(existing?: CountDoc, info?: BarcodeInfo) {
+  if (existing) {
+    const type = normalizeType(existing.quantityType);
+    return {
+      type,
+      units: type === TYPE_UNITS ? init(existing.quantity) : "",
+      content: init(existing.packageContent), pkgs: init(existing.packageCount), loose: init(existing.looseUnits),
+    };
+  }
+  const type: QuantityType = info?.role === "אריזה" ? TYPE_PACKAGE : info?.role === "מעורב" ? TYPE_MIXED : TYPE_UNITS;
+  return { type, units: "", content: info && info.content > 0 ? String(info.content) : "", pkgs: "", loose: "" };
+}
+
+const ROLE_LABEL = { "בודד": "ברקוד בודד", "אריזה": "ברקוד אריזה", "מעורב": "ברקוד אריזה ובודד" } as const;
+
+export default function QuantityForm({ product, location, barcode, info, existing, onSave, onCancel }: Props) {
+  const ini = initial(existing, info);
+  const [type, setType] = useState<QuantityType>(ini.type);
+  const [units, setUnits] = useState(ini.units);
+  const [content, setContent] = useState(ini.content);
+  const [pkgs, setPkgs] = useState(ini.pkgs);
+  const [loose, setLoose] = useState(ini.loose);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -30,17 +50,17 @@ export default function QuantityForm({ product, location, existing, onSave, onCa
   const total = totalUnits({ quantityType: type, units: n(units), packageContent: n(content), packageCount: n(pkgs), looseUnits: n(loose) });
 
   const save = async () => {
-    if (type === "יחידות" && parseQty(units) === null) return setErr("יש להזין כמות תקינה");
-    if (type !== "יחידות" && (parseQty(content) === null || parseQty(pkgs) === null))
+    if (type === TYPE_UNITS && parseQty(units) === null) return setErr("יש להזין כמות תקינה");
+    if (type !== TYPE_UNITS && (parseQty(content) === null || parseQty(pkgs) === null))
       return setErr("יש להזין כמות תכולה וכמות חבילות תקינות");
-    if (type === "משולב" && parseQty(loose) === null) return setErr("יש להזין כמות יחידות בודדות תקינה");
+    if (type === TYPE_MIXED && parseQty(loose) === null) return setErr("יש להזין כמות יחידות בודדות תקינה");
     setBusy(true);
     try {
       await onSave({
         quantityType: type,
-        packageContent: type === "יחידות" ? 0 : n(content),
-        packageCount: type === "יחידות" ? 0 : n(pkgs),
-        looseUnits: type === "משולב" ? n(loose) : 0,
+        packageContent: type === TYPE_UNITS ? 0 : n(content),
+        packageCount: type === TYPE_UNITS ? 0 : n(pkgs),
+        looseUnits: type === TYPE_MIXED ? n(loose) : 0,
         quantity: total,
       });
     } catch { setErr("השמירה נכשלה"); setBusy(false); }
@@ -55,17 +75,18 @@ export default function QuantityForm({ product, location, existing, onSave, onCa
   return (
     <div className="card" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
       <div><div className="w-big">{product.description || product.sku}</div>
-        <small className="muted">מקט {product.sku} · ברקוד {product.barcode} · מיקום {location}</small></div>
+        <small className="muted">מקט {product.sku} · ברקוד {barcode ?? product.barcode} · מיקום {location}</small>
+        {info && <div><small>{ROLE_LABEL[info.role]}{info.content > 0 ? ` · ${info.content} יח' באריזה` : ""}</small></div>}</div>
       {existing && <Notice kind="info">כבר נספר: {existing.quantity} (ע"י {existing.userName}). השמירה תחליף את הכמות.</Notice>}
       <div className="w-tabs">
         {TYPES.map((t) => (
           <Button key={t} variant={t === type ? "primary" : "secondary"} onClick={() => { setType(t); setErr(null); }}>{t}</Button>
         ))}
       </div>
-      {type === "יחידות" && field("כמות יחידות", units, setUnits)}
-      {type !== "יחידות" && field("תכולת חבילה (יחידות)", content, setContent)}
-      {type !== "יחידות" && field("כמות חבילות", pkgs, setPkgs)}
-      {type === "משולב" && field("יחידות בודדות", loose, setLoose)}
+      {type === TYPE_UNITS && field("כמות יחידות", units, setUnits)}
+      {type !== TYPE_UNITS && field("תכולת חבילה (יחידות)", content, setContent)}
+      {type !== TYPE_UNITS && field("כמות חבילות", pkgs, setPkgs)}
+      {type === TYPE_MIXED && field("יחידות בודדות", loose, setLoose)}
       <div className="w-big">סך הכל יחידות: {total}</div>
       {err && <Notice kind="error">{err}</Notice>}
       <div className="w-row">
