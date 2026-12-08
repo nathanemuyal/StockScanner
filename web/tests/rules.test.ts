@@ -116,6 +116,11 @@ describe("config / catalog / areas", () => {
     await assertSucceeds(setDoc(doc(db, "counts/X__1"), countData("admin", "a1")));
     await assertSucceeds(deleteDoc(doc(db, "areas/a3")));
   });
+  it("admin can write a count in any area", async () => {
+    const db = as("admin");
+    await assertSucceeds(setDoc(doc(db, "counts/ADM__1"), countData("admin", "a2")));
+    await assertSucceeds(setDoc(doc(db, "counts/ADM__2"), countData("admin", null)));
+  });
   it("worker cannot touch areas in assigned mode", async () => {
     await assertFails(updateDoc(doc(as("w1"), "areas/a1"), { assignedUid: "w1" }));
   });
