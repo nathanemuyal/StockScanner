@@ -9,6 +9,7 @@ import Screen from "../ui/Screen";
 import Button from "../ui/Button";
 import { Notice } from "../ui/Notice";
 import Counting from "./Counting";
+import PendingWrites from "./PendingWrites";
 import "./worker.css";
 
 function useOnline() {
@@ -104,6 +105,7 @@ export default function WorkerHome() {
     return (
       <>
         {banner}
+        <PendingWrites uid={me.uid} />
         <Counting me={me} area={myArea} onRelease={areaMode === "self" ? release : undefined} />
       </>
     );

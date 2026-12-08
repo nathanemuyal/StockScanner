@@ -1,4 +1,4 @@
-import { collection, doc, getDocs, getDoc, query, where, writeBatch, serverTimestamp } from "firebase/firestore";
+import { collection, doc, getDocs, getDoc, getDocFromCache, getDocsFromCache, query, where, writeBatch, serverTimestamp } from "firebase/firestore";
 import { db } from "../firebase";
 import type { CatalogChunk, Product, SettingsConfig } from "../types";
 
@@ -75,7 +75,9 @@ let cache: Catalog | null = null;
 
 /** Load all chunks of the current catalog version; cached in memory per version. */
 export async function loadCatalog(force = false): Promise<Catalog> {
-  const snap = await getDoc(doc(db, "config", "settings"));
+  const settingsRef = doc(db, "config", "settings");
+  // server unreachable -> fall back to the persisted local cache
+  const snap = await getDoc(settingsRef).catch(() => getDocFromCache(settingsRef));
   const s = (snap.exists() ? snap.data() : {}) as Partial<SettingsConfig>;
   const version = s.catalogVersion ?? 0;
   if (!force && cache && cache.version === version) return cache;
@@ -83,7 +85,8 @@ export async function loadCatalog(force = false): Promise<Catalog> {
     cache = indexCatalog([], 0);
     return cache;
   }
-  const res = await getDocs(query(collection(db, "catalog"), where("version", "==", version)));
+  const q = query(collection(db, "catalog"), where("version", "==", version));
+  const res = await getDocs(q).catch(() => getDocsFromCache(q));
   const chunks = res.docs.map((d) => d.data() as CatalogChunk).sort((a, b) => a.idx - b.idx);
   cache = indexCatalog(chunks.flatMap((c) => c.products), version);
   return cache;
