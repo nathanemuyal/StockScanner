@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { onAuthStateChanged, signInWithEmailAndPassword, signOut, type User } from "firebase/auth";
-import { doc, getDoc } from "firebase/firestore";
+import { doc, getDocFromServer } from "firebase/firestore";
 import { auth, db } from "../firebase";
 import Screen from "../ui/Screen";
 import Button from "../ui/Button";
@@ -31,12 +31,23 @@ export default function AdminApp() {
 
   useEffect(() => onAuthStateChanged(auth, async (u: User | null) => {
     if (!u || u.isAnonymous) return setGate("out");
-    try {
-      const snap = await getDoc(doc(db, "config", "admins"));
-      const uids: string[] = snap.exists() ? snap.data().uids ?? [] : [];
-      if (uids.includes(u.uid)) { setMsg(""); return setGate("admin"); }
-    } catch { /* treated as not admin */ }
-    setMsg("אין הרשאת מנהל");
+    // Right after sign-in Firestore may still hold the previous (anonymous) token,
+    // so make sure the fresh token is ready and retry once before giving up.
+    let reason = "";
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        await u.getIdToken();
+        const snap = await getDocFromServer(doc(db, "config", "admins"));
+        const uids: string[] = snap.exists() ? snap.data().uids ?? [] : [];
+        if (uids.includes(u.uid)) { setMsg(""); return setGate("admin"); }
+        reason = "";
+        break;
+      } catch (e) {
+        reason = (e as { code?: string }).code ?? String(e);
+        await new Promise((r) => setTimeout(r, 700));
+      }
+    }
+    setMsg(reason ? `אין הרשאת מנהל (${reason})` : "אין הרשאת מנהל");
     await signOut(auth);
     setGate("out");
   }), []);
