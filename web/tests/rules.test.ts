@@ -3,7 +3,7 @@ import { afterAll, beforeAll, beforeEach, describe, it } from "vitest";
 import {
   assertFails, assertSucceeds, initializeTestEnvironment, type RulesTestEnvironment,
 } from "@firebase/rules-unit-testing";
-import { deleteDoc, doc, getDoc, setDoc, serverTimestamp, updateDoc } from "firebase/firestore";
+import { arrayRemove, arrayUnion, deleteDoc, deleteField, doc, getDoc, setDoc, serverTimestamp, updateDoc } from "firebase/firestore";
 
 let env: RulesTestEnvironment;
 const TOKEN = "tok123";
@@ -142,5 +142,51 @@ describe("self area mode", () => {
     await assertSucceeds(updateDoc(doc(as("w1"), "users/w1"), { areaId: "a1" }));
     await assertFails(updateDoc(doc(as("p1"), "users/p1"), { areaId: "a1" }));
     await assertFails(updateDoc(doc(as("w1"), "users/w1"), { status: "blocked", areaId: "a1" }));
+  });
+});
+
+describe("co-admins", () => {
+  beforeEach(async () => {
+    await seed();
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), "config/admins"), {
+        uids: ["admin", "co"], owner: "admin",
+        members: { admin: { email: "o@x.com" }, co: { email: "c@x.com" } },
+      });
+    });
+  });
+  const ref = (uid: string) => doc(as(uid), "config/admins");
+
+  it("owner adds and removes a co-admin", async () => {
+    await assertSucceeds(updateDoc(ref("admin"), { uids: arrayUnion("c2"), "members.c2": { email: "d@x.com" } }));
+    await assertSucceeds(updateDoc(ref("admin"), { uids: arrayRemove("c2"), "members.c2": deleteField() }));
+  });
+  it("co-admin cannot modify config/admins but can read it", async () => {
+    await assertSucceeds(getDoc(ref("co")));
+    await assertFails(updateDoc(ref("co"), { uids: arrayUnion("evil") }));
+    await assertFails(updateDoc(ref("co"), { owner: "co" }));
+    await assertFails(updateDoc(ref("co"), { uids: arrayRemove("admin") }));
+  });
+  it("co-admin has full panel rights otherwise", async () => {
+    const db = as("co");
+    await assertSucceeds(setDoc(doc(db, "catalog/0"), { idx: 0, version: 2, products: [] }));
+    await assertSucceeds(updateDoc(doc(db, "users/p1"), { status: "approved", areaId: "a1" }));
+    await assertSucceeds(updateDoc(doc(db, "config/settings"), { areaMode: "self" }));
+  });
+  it("owner cannot be removed or changed; no delete", async () => {
+    await assertFails(updateDoc(ref("admin"), { uids: arrayRemove("admin") }));
+    await assertFails(updateDoc(ref("admin"), { owner: "co" }));
+    await assertFails(deleteDoc(ref("admin")));
+  });
+  it("non-admin cannot read or write", async () => {
+    await assertFails(getDoc(ref("w1")));
+    await assertFails(updateDoc(ref("w1"), { uids: arrayUnion("w1") }));
+  });
+  it("legacy doc without owner: admin claims ownership for self only", async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), "config/admins"), { uids: ["admin", "co"] });
+    });
+    await assertFails(updateDoc(ref("co"), { owner: "admin" }));
+    await assertSucceeds(updateDoc(ref("admin"), { owner: "admin" }));
   });
 });

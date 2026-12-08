@@ -12,6 +12,7 @@ import JoinTab from "./JoinTab";
 import ProgressTab from "./ProgressTab";
 import ExportTab from "./ExportTab";
 import CountTab from "./CountTab";
+import AdminsTab from "./AdminsTab";
 import "./admin.css";
 
 const TABS = [
@@ -22,6 +23,7 @@ const TABS = [
   ["progress", "התקדמות", ProgressTab],
   ["count", "ספירה", CountTab],
   ["export", "ייצוא", ExportTab],
+  ["admins", "מנהלים", AdminsTab],
 ] as const;
 
 type Gate = "loading" | "out" | "admin";
