@@ -1,0 +1,186 @@
+import { useEffect, useMemo, useState } from "react";
+import { collection, deleteDoc, doc, onSnapshot, query, serverTimestamp, setDoc, where } from "firebase/firestore";
+import { db } from "../firebase";
+import type { Area, CountDoc, Product, UserDoc } from "../types";
+import { loadCatalog, type Catalog } from "../lib/catalog";
+import { locationInArea } from "../lib/areas";
+import Screen from "../ui/Screen";
+import Button from "../ui/Button";
+import { Notice, Toast } from "../ui/Notice";
+import Scanner, { LOCATION_FORMATS, PRODUCT_FORMATS } from "./Scanner";
+import QuantityForm from "./QuantityForm";
+import { countId } from "./logic";
+import "./worker.css";
+
+type Mode = "idle" | "scanLoc" | "scanProd" | "search" | "qty";
+
+interface Props { me: UserDoc; area: Area | null; onRelease?: () => void }
+
+export default function Counting({ me, area, onRelease }: Props) {
+  const [catalog, setCatalog] = useState<Catalog | null>(null);
+  const [loadErr, setLoadErr] = useState(false);
+  const [location, setLocation] = useState<string | null>(null);
+  const [pendingLoc, setPendingLoc] = useState<string | null>(null); // outside-area warning
+  const [mode, setMode] = useState<Mode>("idle");
+  const [product, setProduct] = useState<Product | null>(null);
+  const [counts, setCounts] = useState<(CountDoc & { id: string })[]>([]);
+  const [areaTotal, setAreaTotal] = useState(0);
+  const [msg, setMsg] = useState<string | null>(null);
+  const [notFound, setNotFound] = useState<string | null>(null);
+  const [text, setText] = useState("");
+
+  useEffect(() => {
+    loadCatalog().then(setCatalog).catch(() => setLoadErr(true));
+  }, []);
+
+  useEffect(() => {
+    if (!msg) return;
+    const t = setTimeout(() => setMsg(null), 2500);
+    return () => clearTimeout(t);
+  }, [msg]);
+
+  useEffect(() => {
+    if (!location) { setCounts([]); return; }
+    return onSnapshot(query(collection(db, "counts"), where("location", "==", location)),
+      (s) => setCounts(s.docs.map((d) => ({ id: d.id, ...(d.data() as CountDoc) }))
+        .sort((a, b) => (b.updatedAt?.toMillis() ?? Infinity) - (a.updatedAt?.toMillis() ?? Infinity))),
+      () => setMsg("שגיאה בטעינת הספירות"));
+  }, [location]);
+
+  useEffect(() => {
+    if (!me.areaId) return;
+    return onSnapshot(query(collection(db, "counts"), where("areaId", "==", me.areaId)),
+      (s) => setAreaTotal(s.size), () => undefined);
+  }, [me.areaId]);
+
+  const existing = useMemo(
+    () => (product && location ? counts.find((c) => c.id === countId(location, product.sku)) : undefined),
+    [counts, product, location],
+  );
+
+  const onLocation = (v: string) => {
+    setMode("idle");
+    if (!locationInArea(v, area)) setPendingLoc(v); else setLocation(v);
+  };
+
+  const pick = (p: Product) => { setProduct(p); setNotFound(null); setMode("qty"); };
+
+  const onBarcode = (code: string) => {
+    const p = catalog?.byBarcode.get(code) ?? catalog?.bySku.get(code);
+    if (p) return pick(p);
+    setMode("idle");
+    setNotFound(code);
+  };
+
+  const results = useMemo(() => {
+    const q = text.trim().toLowerCase();
+    if (!catalog || q.length < 2) return [];
+    const words = q.split(/\s+/);
+    return catalog.list
+      .filter((p) => {
+        const hay = `${p.sku} ${p.barcode} ${p.description}`.toLowerCase();
+        return words.every((w) => hay.includes(w));
+      })
+      .slice(0, 30);
+  }, [catalog, text]);
+
+  const save = async (q: Pick<CountDoc, "quantityType" | "packageContent" | "packageCount" | "looseUnits" | "quantity">) => {
+    if (!product || !location) return;
+    const data: CountDoc = {
+      sku: product.sku, barcode: product.barcode, description: product.description, location,
+      areaId: me.areaId, uid: me.uid, userName: me.name, ...q,
+    };
+    // offline, setDoc resolves only on server ack: do not block the UI on it
+    setDoc(doc(db, "counts", countId(location, product.sku)), { ...data, updatedAt: serverTimestamp() })
+      .catch(() => setMsg("השמירה נכשלה"));
+    setMsg("נשמר");
+    setProduct(null);
+    setText("");
+    setMode("scanProd"); // like Android: next scan opens automatically
+  };
+
+  const remove = (c: CountDoc & { id: string }) => {
+    if (confirm(`למחוק את הספירה של ${c.description || c.sku}?`)) deleteDoc(doc(db, "counts", c.id)).catch(() => setMsg("המחיקה נכשלה"));
+  };
+
+  const edit = (c: CountDoc) => {
+    setProduct(catalog?.bySku.get(c.sku) ?? { sku: c.sku, barcode: c.barcode, description: c.description, location: c.location, extra: {} });
+    setMode("qty");
+  };
+
+  const header = onRelease && <Button variant="secondary" onClick={onRelease}>שחרר אזור</Button>;
+
+  if (loadErr) return <Screen title="ספירה"><Notice kind="error">טעינת הקטלוג נכשלה. בדוק חיבור ורענן.</Notice></Screen>;
+  if (!catalog) return <Screen title="ספירה"><p>טוען קטלוג...</p></Screen>;
+  if (catalog.list.length === 0) return <Screen title="ספירה"><Notice kind="warning">הקטלוג ריק. המנהל צריך להעלות קובץ Excel.</Notice></Screen>;
+
+  return (
+    <Screen title={area ? `אזור: ${area.name}` : "ספירה"} actions={header}>
+      <small className="muted">שלום {me.name} · נספרו באזור: {areaTotal}</small>
+
+      {pendingLoc && (
+        <Notice kind="warning">
+          המיקום {pendingLoc} מחוץ לאזור שלך. להמשיך בכל זאת?
+          <div className="w-row" style={{ marginTop: 8 }}>
+            <Button onClick={() => { setLocation(pendingLoc); setPendingLoc(null); }}>המשך</Button>
+            <Button variant="secondary" onClick={() => setPendingLoc(null)}>ביטול</Button>
+          </div>
+        </Notice>
+      )}
+      {notFound && <Notice kind="error">⚠️ ברקוד לא נמצא בקטלוג: {notFound}</Notice>}
+
+      {mode === "qty" && product && location ? (
+        <QuantityForm product={product} location={location} existing={existing}
+          onSave={save} onCancel={() => { setProduct(null); setMode("idle"); }} />
+      ) : !location ? (
+        <>
+          <Button block onClick={() => { setNotFound(null); setMode("scanLoc"); }}>סרוק מיקום</Button>
+          <ManualEntry label="או הקלד מיקום" onSubmit={onLocation} />
+        </>
+      ) : (
+        <>
+          <div className="card w-item"><div><small className="muted">מיקום פעיל</small><div className="w-big">{location}</div></div>
+            <Button variant="secondary" onClick={() => { setLocation(null); setNotFound(null); }}>סיים מיקום</Button></div>
+          <Button block onClick={() => { setNotFound(null); setMode("scanProd"); }}>סרוק מוצר</Button>
+          <ManualEntry label="או הקלד ברקוד" onSubmit={onBarcode} />
+          <label>חיפוש לפי מקט / תיאור
+            <input value={text} onChange={(e) => setText(e.target.value)} />
+          </label>
+          <ul className="w-list">
+            {results.map((p) => (
+              <li key={p.sku}><Button block variant="secondary" onClick={() => pick(p)}>{p.description || p.sku} · {p.sku}</Button></li>
+            ))}
+          </ul>
+          <h3 style={{ margin: 0 }}>נספרו במיקום ({counts.length})</h3>
+          <ul className="w-list">
+            {counts.map((c) => (
+              <li key={c.id} className="card w-item">
+                <div><b>{c.description || c.sku}</b><br /><small>{c.sku} · {c.quantity} יח' · {c.userName}</small></div>
+                {c.uid === me.uid && (
+                  <div className="w-row" style={{ flex: "none" }}>
+                    <Button variant="secondary" onClick={() => edit(c)}>עריכה</Button>
+                    <Button variant="danger" onClick={() => remove(c)}>מחק</Button>
+                  </div>
+                )}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+
+      {mode === "scanLoc" && <Scanner title="סרוק QR של המדף" formats={LOCATION_FORMATS} onResult={onLocation} onClose={() => setMode("idle")} />}
+      {mode === "scanProd" && <Scanner title={`מיקום: ${location}`} formats={PRODUCT_FORMATS} onResult={onBarcode} onClose={() => setMode("idle")} />}
+      {msg && <Toast>{msg}</Toast>}
+    </Screen>
+  );
+}
+
+function ManualEntry({ label, onSubmit }: { label: string; onSubmit: (v: string) => void }) {
+  const [v, setV] = useState("");
+  return (
+    <form className="w-row" onSubmit={(e) => { e.preventDefault(); if (v.trim()) { onSubmit(v.trim()); setV(""); } }}>
+      <input className="w-input-ltr" placeholder={label} value={v} onChange={(e) => setV(e.target.value)} />
+      <Button type="submit" variant="secondary" style={{ flex: "none" }}>אישור</Button>
+    </form>
+  );
+}
