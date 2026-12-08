@@ -232,3 +232,33 @@ describe("co-admins", () => {
     await assertSucceeds(updateDoc(ref("admin"), { owner: "admin" }));
   });
 });
+
+describe("resets (owner only, fresh login)", () => {
+  beforeEach(async () => {
+    await seed();
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), "config/admins"), { uids: ["admin", "co"], owner: "admin" });
+    });
+  });
+  const now = () => Math.floor(Date.now() / 1000);
+  const as2 = (uid: string, authTime: number) => env.authenticatedContext(uid, { auth_time: authTime }).firestore();
+  const log = (uid: string) => ({ by: uid, byEmail: "o@x.com", at: serverTimestamp(), counts: 3, unknownItems: 1 });
+
+  it("owner with fresh auth_time can create a reset log", async () => {
+    await assertSucceeds(setDoc(doc(as2("admin", now()), "resets/r1"), log("admin")));
+  });
+  it("owner with old auth_time cannot", async () => {
+    await assertFails(setDoc(doc(as2("admin", now() - 3600), "resets/r1"), log("admin")));
+  });
+  it("co-admin cannot, even with fresh login", async () => {
+    await assertFails(setDoc(doc(as2("co", now()), "resets/r1"), log("co")));
+  });
+  it("by must be the caller; no update/delete; admins read", async () => {
+    await assertFails(setDoc(doc(as2("admin", now()), "resets/r1"), log("co")));
+    await assertSucceeds(setDoc(doc(as2("admin", now()), "resets/r2"), log("admin")));
+    await assertFails(updateDoc(doc(as2("admin", now()), "resets/r2"), { counts: 0 }));
+    await assertFails(deleteDoc(doc(as2("admin", now()), "resets/r2")));
+    await assertSucceeds(getDoc(doc(as2("co", now()), "resets/r2")));
+    await assertFails(getDoc(doc(as("w1"), "resets/r2")));
+  });
+});

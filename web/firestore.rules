@@ -8,6 +8,15 @@ service cloud.firestore {
       return signedIn() && exists(/databases/$(database)/documents/config/admins)
         && request.auth.uid in adminDoc().data.uids;
     }
+    // Master admin only (config/admins.owner).
+    function isOwner() {
+      return signedIn() && exists(/databases/$(database)/documents/config/admins)
+        && adminDoc().data.get("owner", null) == request.auth.uid;
+    }
+    // Signed in (password re-entered) within the last 5 minutes.
+    function recentLogin() {
+      return request.time < timestamp.value(request.auth.token.auth_time * 1000) + duration.value(5, 'm');
+    }
     function settings() { return get(/databases/$(database)/documents/config/settings).data; }
     function myUser() { return get(/databases/$(database)/documents/users/$(request.auth.uid)).data; }
     function isApproved() {
@@ -93,6 +102,13 @@ service cloud.firestore {
     match /extraProducts/{sku} {
       allow read: if isApproved() || isAdmin();
       allow write: if isAdmin();
+    }
+
+    // Audit log of count resets: only the owner right after re-authenticating; immutable.
+    match /resets/{id} {
+      allow create: if isOwner() && recentLogin() && request.resource.data.by == request.auth.uid;
+      allow read: if isAdmin();
+      allow update, delete: if false;
     }
 
     match /counts/{countId} {
