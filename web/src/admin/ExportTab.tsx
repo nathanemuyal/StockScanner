@@ -42,11 +42,14 @@ export default function ExportTab() {
   }
 
   return (
+    <>
     <div className="card" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
       <h2>ייצוא לאקסל</h2>
       <p className="muted">שני קבצים כמו באפליקציית האנדרואיד: מיקומים וכמויות (גיליונות: פירוט, סיכום, לפי מיקום, לא מוכרים) וברקודים כפולים. שורה לכל (מקט, מיקום, ברקוד).</p>
       <Button onClick={run} disabled={busy}>{busy ? "מכין קובץ…" : "הורד קבצי ספירה"}</Button>
       {msg && <Notice kind={msg.kind}>{msg.text}</Notice>}
     </div>
+    <ResetSection />
+    </>
   );
 }
