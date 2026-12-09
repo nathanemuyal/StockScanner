@@ -3,11 +3,12 @@ import { collection, deleteDoc, doc, onSnapshot, query, serverTimestamp, setDoc,
 import { db } from "../firebase";
 import type { Area, CountDoc, Product, UnknownItem, UserDoc } from "../types";
 import { loadCatalog, type Catalog } from "../lib/catalog";
+import { findCatalogCode, nearCatalogCodes } from "../lib/codeMatch";
 import { locationInArea } from "../lib/areas";
 import Screen from "../ui/Screen";
 import Button from "../ui/Button";
 import { Notice, Toast } from "../ui/Notice";
-import Scanner, { LOCATION_FORMATS, PRODUCT_FORMATS } from "./Scanner";
+import Scanner from "./Scanner";
 import QuantityForm from "./QuantityForm";
 import { buildCountData, countId, legacyCountId, type CountQuantity } from "../lib/counts";
 import "./worker.css";
@@ -19,7 +20,15 @@ interface Props { me: UserDoc; area: Area | null; onRelease?: () => void }
 export default function Counting({ me, area, onRelease }: Props) {
   const [catalog, setCatalog] = useState<Catalog | null>(null);
   const [loadErr, setLoadErr] = useState(false);
-  const [location, setLocation] = useState<string | null>(null);
+  // Remember the active location on this phone, so closing the app mid-shelf doesn't lose it.
+  const locKey = `activeLocation:${me.uid}:${me.areaId ?? ""}`;
+  const [location, setLocationState] = useState<string | null>(() => {
+    try { return localStorage.getItem(locKey); } catch { return null; }
+  });
+  const setLocation = (v: string | null) => {
+    setLocationState(v);
+    try { if (v) localStorage.setItem(locKey, v); else localStorage.removeItem(locKey); } catch { /* storage unavailable */ }
+  };
   const [pendingLoc, setPendingLoc] = useState<string | null>(null); // outside-area warning
   const [mode, setMode] = useState<Mode>("idle");
   const [product, setProduct] = useState<Product | null>(null);
@@ -28,6 +37,8 @@ export default function Counting({ me, area, onRelease }: Props) {
   const [areaTotal, setAreaTotal] = useState(0);
   const [msg, setMsg] = useState<string | null>(null);
   const [notFound, setNotFound] = useState<string | null>(null);
+  /** A code not in the catalog that is one or two characters off a catalog code: maybe a misread. */
+  const [suspect, setSuspect] = useState<{ code: string; near: { code: string; product: Product }[] } | null>(null);
   const [text, setText] = useState("");
   const [openUnknown, setOpenUnknown] = useState<UnknownItem[]>([]);
 
@@ -89,15 +100,21 @@ export default function Counting({ me, area, onRelease }: Props) {
     if (!locationInArea(v, area)) setPendingLoc(v); else setLocation(v);
   };
 
-  const pick = (p: Product, code = p.barcode) => { setProduct(p); setBarcode(code); setNotFound(null); setMode("qty"); };
+  const pick = (p: Product, code = p.barcode) => { setProduct(p); setBarcode(code); setNotFound(null); setSuspect(null); setMode("qty"); };
 
   const onBarcode = (code: string) => {
-    const byCode = catalog?.byBarcode.get(code);
-    if (byCode) return pick(byCode, code);
+    // the same code in another spelling (UPC-A as 13 digits, a "]C1" prefix, zeros lost in Excel) counts under the
+    // catalog's own spelling
+    const hit = catalog ? findCatalogCode(catalog, code) : null;
+    const byCode = hit ? catalog?.byBarcode.get(hit) : undefined;
+    if (hit && byCode) return pick(byCode, hit);
     // not a barcode but a מקט: find the product, count under its primary barcode
     const bySku = catalog?.bySku.get(code);
     if (bySku) return pick(bySku);
     setMode("idle");
+    // close to a catalog code: ask for a rescan first (never replace the scan with the catalog code)
+    const near = catalog ? nearCatalogCodes(catalog, code) : [];
+    if (near.length) { setSuspect({ code, near }); return; }
     setNotFound(code);
   };
 
@@ -158,13 +175,29 @@ export default function Counting({ me, area, onRelease }: Props) {
           </div>
         </Notice>
       )}
+      {suspect && (
+        <Notice kind="warning">
+          הברקוד שנקרא אינו בקטלוג:
+          <div className="w-code" dir="ltr">{suspect.code}</div>
+          הוא שונה בספרה אחת או שתיים מ:
+          {suspect.near.map((n) => (
+            <div key={n.code}><b dir="ltr">{n.code}</b> · {n.product.description || n.product.sku}</div>
+          ))}
+          ייתכן שהסריקה שגויה. השוו לספרות המודפסות על המוצר.
+          <div className="w-row" style={{ marginTop: 8 }}>
+            <Button onClick={() => { setSuspect(null); setMode("scanProd"); }}>סרוק שוב</Button>
+            <Button variant="secondary" onClick={() => { const c = suspect.code; setSuspect(null); setNotFound(c); }}>הקוד נכון</Button>
+          </div>
+        </Notice>
+      )}
       {notFound && (location
         ? <UnknownForm barcode={notFound} onSend={sendUnknown} onCancel={() => setNotFound(null)} />
         : <Notice kind="error">⚠️ ברקוד לא נמצא בקטלוג: {notFound}</Notice>)}
 
       {mode === "qty" && product && location ? (
         <QuantityForm product={product} location={location} barcode={barcode} info={catalog.info.get(barcode)} existing={existing}
-          onSave={save} onCancel={() => { setProduct(null); setMode("idle"); }} />
+          onSave={save} onCancel={() => { setProduct(null); setMode("idle"); }}
+          onRescan={() => { setProduct(null); setMode("scanProd"); }} />
       ) : !location ? (
         <>
           <Button block onClick={() => { setNotFound(null); setMode("scanLoc"); }}>סרוק מיקום</Button>
@@ -174,7 +207,7 @@ export default function Counting({ me, area, onRelease }: Props) {
         <>
           <div className="card w-item"><div><small className="muted">מיקום פעיל</small><div className="w-big">{location}</div></div>
             <Button variant="secondary" onClick={() => { setLocation(null); setNotFound(null); }}>סיים מיקום</Button></div>
-          <Button block onClick={() => { setNotFound(null); setMode("scanProd"); }}>סרוק מוצר</Button>
+          <Button block onClick={() => { setNotFound(null); setSuspect(null); setMode("scanProd"); }}>סרוק מוצר</Button>
           <ManualEntry label="או הקלד ברקוד" onSubmit={onBarcode} />
           <label>חיפוש לפי מקט / תיאור
             <input value={text} onChange={(e) => setText(e.target.value)} />
@@ -202,8 +235,8 @@ export default function Counting({ me, area, onRelease }: Props) {
         </>
       )}
 
-      {mode === "scanLoc" && <Scanner title="סרוק QR של המדף" formats={LOCATION_FORMATS} onResult={onLocation} onClose={() => setMode("idle")} />}
-      {mode === "scanProd" && <Scanner title={`מיקום: ${location}`} formats={PRODUCT_FORMATS} onResult={onBarcode} onClose={() => setMode("idle")} />}
+      {mode === "scanLoc" && <Scanner title="סרוק QR של המדף" mode="location" onResult={onLocation} onClose={() => setMode("idle")} />}
+      {mode === "scanProd" && <Scanner title={`מיקום: ${location}`} mode="product" currentLocation={location} onResult={onBarcode} onClose={() => setMode("idle")} />}
       {msg && <Toast>{msg}</Toast>}
     </Screen>
   );

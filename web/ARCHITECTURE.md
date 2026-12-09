@@ -115,3 +115,11 @@ web/
 ```
 Local dev: `npm run dev` with `VITE_USE_EMULATOR=1` + `npx firebase emulators:start`
 (auth + firestore, project id `demo-stockscanner`), so everything runs without a real project.
+
+## Count reset (owner only)
+`ExportTab` ends with a danger section (`ResetSection`) shown only to `config/admins.owner`. Flow: re-type
+password -> `reauthenticateWithCredential` (wrong password = nothing happens; password is never stored) ->
+optional backup export -> audit doc `resets/{id}` {by, byEmail, at, counts, unknownItems} -> delete all
+`counts` and `unknownItems` in batches of 400. Catalog, aliases, extraProducts, areas, users, settings stay.
+Rules: `resets` create requires `isOwner() && recentLogin()` (auth_time within 5 min) and `by == uid`;
+read admin; immutable. Workers' live listeners just see their rows vanish; a later save creates a new row.
