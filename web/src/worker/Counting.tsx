@@ -20,7 +20,15 @@ interface Props { me: UserDoc; area: Area | null; onRelease?: () => void }
 export default function Counting({ me, area, onRelease }: Props) {
   const [catalog, setCatalog] = useState<Catalog | null>(null);
   const [loadErr, setLoadErr] = useState(false);
-  const [location, setLocation] = useState<string | null>(null);
+  // Remember the active location on this phone, so closing the app mid-shelf doesn't lose it.
+  const locKey = `activeLocation:${me.uid}:${me.areaId ?? ""}`;
+  const [location, setLocationState] = useState<string | null>(() => {
+    try { return localStorage.getItem(locKey); } catch { return null; }
+  });
+  const setLocation = (v: string | null) => {
+    setLocationState(v);
+    try { if (v) localStorage.setItem(locKey, v); else localStorage.removeItem(locKey); } catch { /* storage unavailable */ }
+  };
   const [pendingLoc, setPendingLoc] = useState<string | null>(null); // outside-area warning
   const [mode, setMode] = useState<Mode>("idle");
   const [product, setProduct] = useState<Product | null>(null);

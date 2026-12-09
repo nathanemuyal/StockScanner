@@ -1,0 +1,124 @@
+import { useEffect, useState } from "react";
+import { EmailAuthProvider, reauthenticateWithCredential } from "firebase/auth";
+import {
+  addDoc, collection, doc, setDoc, getCountFromServer, getDocs, onSnapshot, serverTimestamp, writeBatch, type DocumentReference,
+} from "firebase/firestore";
+import { auth, db } from "../firebase";
+import Button from "../ui/Button";
+import { Notice } from "../ui/Notice";
+import { downloadExportFiles } from "./ExportTab";
+
+const BATCH = 400;
+
+/** Danger zone: wipe all counts + unknown items. Visible to the owner (config/admins.owner) only; rules enforce it too. */
+export default function ResetSection() {
+  const me = auth.currentUser;
+  const [owner, setOwner] = useState<string | null>(null);
+  const [totals, setTotals] = useState<{ counts: number; unknown: number } | null>(null);
+  const [open, setOpen] = useState(false);
+  const [backup, setBackup] = useState(true);
+  const [pw, setPw] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
+  const [err, setErr] = useState("");
+  const [done, setDone] = useState(false);
+
+  useEffect(() => onSnapshot(doc(db, "config", "admins"), (s) => {
+    const d = s.data() as { owner?: string; uids?: string[] } | undefined;
+    setOwner(d?.owner ?? null);
+    // Legacy admin doc with a single admin and no owner yet: that admin is the master — record it.
+    if (!d?.owner && me && d?.uids?.length === 1 && d.uids[0] === me.uid) {
+      setDoc(s.ref, { owner: me.uid, members: { [me.uid]: { email: me.email ?? "", addedAt: serverTimestamp() } } }, { merge: true })
+        .catch(() => undefined);
+    }
+  }), [me]);
+
+  async function refreshTotals() {
+    try {
+      const [c, u] = await Promise.all([getCountFromServer(collection(db, "counts")), getCountFromServer(collection(db, "unknownItems"))]);
+      setTotals({ counts: c.data().count, unknown: u.data().count });
+    } catch { setTotals(null); }
+  }
+  const isOwner = !!me && !!owner && me.uid === owner;
+  useEffect(() => { if (isOwner) void refreshTotals(); }, [isOwner]);
+
+  if (!isOwner || !me) return null;
+
+  function close() { if (busy) return; setOpen(false); setPw(""); setErr(""); }
+
+  async function reset() {
+    if (!me || !me.email) return setErr("לא ניתן לאמת את החשבון");
+    setErr(""); setBusy(true); setDone(false);
+    try {
+      try {
+        await reauthenticateWithCredential(me, EmailAuthProvider.credential(me.email, pw));
+      } catch {
+        setErr("סיסמה שגויה");
+        setBusy(false);
+        return;
+      }
+      setPw(""); // never keep the password
+      if (backup) await downloadExportFiles();
+      const [cSnap, uSnap] = await Promise.all([getDocs(collection(db, "counts")), getDocs(collection(db, "unknownItems"))]);
+      const refs: DocumentReference[] = [...cSnap.docs.map((d) => d.ref), ...uSnap.docs.map((d) => d.ref)];
+      await addDoc(collection(db, "resets"), {
+        by: me.uid, byEmail: me.email, at: serverTimestamp(), counts: cSnap.size, unknownItems: uSnap.size,
+      });
+      setProgress({ done: 0, total: refs.length });
+      for (let i = 0; i < refs.length; i += BATCH) {
+        const b = writeBatch(db);
+        refs.slice(i, i + BATCH).forEach((r) => b.delete(r));
+        await b.commit();
+        setProgress({ done: Math.min(i + BATCH, refs.length), total: refs.length });
+      }
+      setDone(true);
+      setOpen(false);
+      await refreshTotals();
+    } catch (e) {
+      setErr("האיפוס נכשל: " + (e as Error).message);
+    }
+    setBusy(false);
+    setProgress(null);
+  }
+
+  const pct = progress && progress.total ? Math.round((progress.done / progress.total) * 100) : 100;
+  return (
+    <div className="card" style={{ display: "flex", flexDirection: "column", gap: 12, marginTop: 16, border: "2px solid #c62828" }}>
+      <h2 style={{ color: "#c62828" }}>איפוס ספירת מלאי</h2>
+      <p className="muted">
+        {totals ? `יימחקו ${totals.counts} שורות ספירה ו-${totals.unknown} פריטים לא מוכרים.` : "מוחק את כל הספירות והפריטים הלא מוכרים."}
+        {" "}הקטלוג, האזורים, העובדים וההגדרות נשארים.
+      </p>
+      {done && <Notice kind="success">הספירה אופסה</Notice>}
+      <Button variant="danger" onClick={() => { setDone(false); setOpen(true); }} disabled={busy}>אפס ספירה</Button>
+      {open && (
+        <div role="dialog" aria-modal="true" onClick={close}
+          style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,.5)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 100, padding: 16 }}>
+          <div className="card" onClick={(e) => e.stopPropagation()}
+            style={{ background: "#fff", maxWidth: 440, width: "100%", display: "flex", flexDirection: "column", gap: 12 }}>
+            <h2 style={{ color: "#c62828" }}>איפוס ספירת מלאי</h2>
+            <Notice kind="error">אזהרה: פעולה זו מוחקת את כל הספירות של כל העובדים ולא ניתן לבטל אותה.</Notice>
+            <label style={{ display: "flex", gap: 8, alignItems: "center" }}>
+              <input type="checkbox" checked={backup} disabled={busy} onChange={(e) => setBackup(e.target.checked)} />
+              הורד גיבוי לפני האיפוס
+            </label>
+            <label>סיסמת המנהל הראשי
+              <input type="password" dir="ltr" autoComplete="current-password" value={pw} disabled={busy} onChange={(e) => setPw(e.target.value)} />
+            </label>
+            {err && <Notice kind="error">{err}</Notice>}
+            {progress && (
+              <div>
+                <progress value={progress.done} max={progress.total || 1} style={{ width: "100%" }} />
+                <div className="muted">{pct}% ({progress.done}/{progress.total})</div>
+              </div>
+            )}
+            <div style={{ display: "flex", gap: 8 }}>
+              <Button variant="danger" onClick={reset} disabled={busy || !pw}>{busy ? "מאפס…" : "אפס עכשיו"}</Button>
+              <Button variant="secondary" onClick={close} disabled={busy}>ביטול</Button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
