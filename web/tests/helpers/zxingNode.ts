@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import { createRequire } from "node:module";
 import { prepareZXingModule, readBarcodes } from "zxing-wasm/reader";
-import type { RawHit, Reader } from "../../src/lib/scanPipeline";
+import { readDefaults, type RawHit, type Reader } from "../../src/lib/scanPipeline";
 
 const require = createRequire(import.meta.url);
 let ready: Promise<unknown> | null = null;
@@ -13,6 +13,6 @@ export const nodeReader: Reader = async (img, opts) => {
     fireImmediately: true,
   });
   await ready;
-  const res = await readBarcodes(img as unknown as ImageData, { textMode: "Plain", ...opts } as never);
+  const res = await readBarcodes(img as unknown as ImageData, readDefaults(opts) as never);
   return res as unknown as RawHit[];
 };

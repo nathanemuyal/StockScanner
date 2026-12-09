@@ -4,6 +4,7 @@
 .w-item { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .w-item small, .muted { color: var(--muted); }
 .w-big { font-size: 22px; font-weight: 800; }
+.w-code { font-size: 24px; font-weight: 700; font-family: ui-monospace, Menlo, Consolas, monospace; letter-spacing: 0.06em; text-align: left; }
 .w-tabs { display: flex; gap: 6px; }
 .w-tabs .btn { flex: 1; padding: 8px; }
 .w-offline { background: var(--warning); color: #fff; text-align: center; padding: 6px; font-weight: 700; }
