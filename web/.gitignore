@@ -4,4 +4,6 @@ dist
 .env.local
 *.log
 .firebase
+test-results
+playwright-report
 tests/fixtures/datasets/
