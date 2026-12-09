@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyOverlay, indexCatalog } from "../src/lib/catalog";
+import { applyOverlay, defineBarcode, indexCatalog } from "../src/lib/catalog";
 import { countId, legacyCountId, unitsQuantity } from "../src/lib/counts";
 import type { Product } from "../src/types";
 
@@ -47,5 +47,31 @@ describe("count ids and quantities", () => {
   });
   it("unitsQuantity builds a plain units quantity", () => {
     expect(unitsQuantity(7)).toMatchObject({ quantity: 7, packageContent: 0, packageCount: 0, looseUnits: 0 });
+  });
+});
+
+describe("defineBarcode (admin defines a מקט for an unknown scan)", () => {
+  const base = indexCatalog([p("0003", "111", "חלב"), p("2", "222")]);
+
+  it("existing מקט: the barcode becomes an alias of that product", () => {
+    const r = defineBarcode(base, "999", " 0003 ", "ignored");
+    expect(r).toMatchObject({ ok: true, kind: "link" });
+    if (!r.ok) return;
+    expect(r.product.description).toBe("חלב");
+    expect(r.catalog.byBarcode.get("999")?.sku).toBe("0003");
+    expect(r.catalog.list).toHaveLength(2);
+  });
+  it("new מקט: added as a product whose primary barcode is the scanned one", () => {
+    const r = defineBarcode(base, "999", "55", " מוצר חדש ");
+    expect(r).toMatchObject({ ok: true, kind: "new", product: { sku: "55", barcode: "999", description: "מוצר חדש" } });
+    if (!r.ok) return;
+    expect(r.catalog.bySku.get("55")?.barcode).toBe("999");
+    expect(r.catalog.byBarcode.get("999")?.sku).toBe("55");
+    expect(base.bySku.has("55")).toBe(false);
+  });
+  it("rejects an empty מקט, a / in it, and a barcode that already has an owner", () => {
+    expect(defineBarcode(base, "999", "  ", "x").ok).toBe(false);
+    expect(defineBarcode(base, "999", "a/b", "x").ok).toBe(false);
+    expect(defineBarcode(base, "111", "2", "x")).toMatchObject({ ok: false });
   });
 });

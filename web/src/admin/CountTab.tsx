@@ -24,7 +24,7 @@ export default function CountTab() {
           </select>
         </label>
       </div>
-      <Counting key={areaId} me={me} area={area} />
+      <Counting key={areaId} me={me} area={area} canDefine />
     </>
   );
 }
