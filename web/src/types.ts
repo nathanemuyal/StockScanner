@@ -7,9 +7,23 @@ export interface Product {
   location: string;
   /** every other column of the original Excel, kept for export round-trip */
   extra: Record<string, string>;
+  /** extra barcodes of this sku from the "ברקודים כפולים" sheet (Android BarcodeEntity rows) */
+  barcodes?: BarcodeInfo[];
 }
 
-export type QuantityType = "יחידות" | "חבילות" | "משולב";
+export type BarcodeRole = "בודד" | "אריזה" | "מעורב";
+
+/** What a scan of a barcode means (Android BarcodeEntity). `seq` = row order inside the sheet. */
+export interface BarcodeInfo {
+  barcode: string;
+  role: BarcodeRole;
+  /** units per package; 0 for בודד */
+  content: number;
+  seq?: number;
+}
+
+/** Same strings as Android ProductEntity.TYPE_UNITS / TYPE_PACKAGE / TYPE_MIXED */
+export type QuantityType = "יחידות" | "אריזות" | "מעורב";
 export type UserStatus = "pending" | "approved" | "blocked";
 export type AreaMode = "assigned" | "self";
 
@@ -58,6 +72,8 @@ export interface CountDoc {
   packageCount: number;
   looseUnits: number;
   quantity: number;
+  /** first time this (location, sku, barcode) row was counted: Android rowOrder */
+  createdAt?: Timestamp | null;
   updatedAt?: Timestamp | null;
 }
 
@@ -71,3 +87,22 @@ export interface QuantityInput {
 }
 
 export interface ParseError { row: number; message: string }
+
+export type UnknownStatus = "open" | "linked" | "added" | "rejected";
+
+/** A barcode a worker scanned that is not in the catalog; waits for the admin. */
+export interface UnknownItem {
+  barcode: string;
+  description: string;
+  quantity: number;
+  location: string;
+  areaId: string | null;
+  uid: string;
+  userName: string;
+  status: UnknownStatus;
+  sku?: string;
+  createdAt?: Timestamp | null;
+}
+
+/** extraProducts/{sku}: product added by the admin after a worker met an unknown barcode */
+export type ExtraProductDoc = Product;
