@@ -1,0 +1,75 @@
+import { useEffect, useMemo, useState } from "react";
+import { deleteDoc, doc, updateDoc } from "firebase/firestore";
+import { unitsPatch } from "../lib/counts";
+import { db } from "../firebase";
+import Button from "../ui/Button";
+import { Notice } from "../ui/Notice";
+import { loadCatalog, type Catalog } from "../lib/catalog";
+import { useAreas, useCounts } from "./hooks";
+import { computeStats, fmtTime, lastCounts, searchCounts, uncountedProducts, type CountRow } from "./logic";
+
+export default function ProgressTab() {
+  const counts = useCounts(), areas = useAreas();
+  const [q, setQ] = useState(""), [err, setErr] = useState("");
+  const stats = useMemo(() => computeStats(counts, areas), [counts, areas]);
+  const [catalog, setCatalog] = useState<Catalog | null>(null);
+  useEffect(() => { loadCatalog().then(setCatalog).catch(() => setErr("טעינת הקטלוג נכשלה")); }, []);
+  const total = useMemo(() => (catalog ? new Set(catalog.list.map((p) => p.sku)).size : 0), [catalog]);
+  const left = useMemo(() => (catalog ? uncountedProducts(catalog.list, counts) : []), [catalog, counts]);
+  const rows = useMemo(() => (q.trim() ? searchCounts(counts, q).slice(0, 100) : lastCounts(counts, 20)), [counts, q]);
+
+  const run = async (f: () => Promise<unknown>) => { setErr(""); try { await f(); } catch (e) { setErr((e as Error).message); } };
+  const edit = (c: CountRow) => {
+    const v = prompt(`כמות יחידות חדשה עבור ${c.sku} ב-${c.location}`, String(c.quantity));
+    const n = v === null ? NaN : Number(v);
+    if (!Number.isFinite(n) || n < 0) return;
+    run(() => updateDoc(doc(db, "counts", c.id), unitsPatch(n)));
+  };
+  const del = (c: CountRow) => confirm("למחוק את הספירה?") && run(() => deleteDoc(doc(db, "counts", c.id)));
+
+  return (
+    <>
+      {err && <Notice kind="error">{err}</Notice>}
+      <div className="stats">
+        <div className="card stat"><b>{stats.skus}{catalog ? ` / ${total}` : ""}</b>
+          מקטים שנספרו: {stats.skus} מתוך {catalog ? total : "..."}{catalog && total ? ` (${Math.round((stats.skus / total) * 100)}%)` : ""}</div>
+      </div>
+      <div className="card"><h3>לפי אזור</h3>
+        <Table head={["אזור", "מקטים", "שורות"]} rows={stats.byArea.map((a) => [a.label, a.skus, a.lines])} /></div>
+      <div className="card"><h3>לפי עובד</h3>
+        <Table head={["עובד", "מקטים", "שורות"]} rows={stats.byWorker.map((a) => [a.label, a.skus, a.lines])} /></div>
+      {catalog && (
+        <details className="card"><summary>מקטים שלא נספרו עדיין ({left.length})</summary>
+          {left.slice(0, 100).map((p) => <div key={p.sku} className="muted">{p.sku} · {p.description}</div>)}
+          {left.length > 100 && <p className="muted">ועוד {left.length - 100}...</p>}
+        </details>
+      )}
+      <div className="card" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+        <h3>{q.trim() ? "תוצאות חיפוש" : "20 הספירות האחרונות"}</h3>
+        <input type="search" placeholder="חיפוש: מקט, ברקוד, תיאור, מיקום, עובד" value={q} onChange={(e) => setQ(e.target.value)} />
+        {rows.map((c) => (
+          <div key={c.id} className="row spread" style={{ borderTop: "1px solid var(--border)", paddingTop: 8 }}>
+            <div className="grow">
+              <b>{c.description || c.sku}</b> <span className="muted">({c.sku})</span><br />
+              <span className="muted">{c.location} · {c.userName} · {fmtTime(c.updatedAt)}</span>
+            </div>
+            <b style={{ fontSize: 22 }}>{c.quantity}</b>
+            <Button className="sm" variant="secondary" onClick={() => edit(c)}>ערוך</Button>
+            <Button className="sm" variant="danger" onClick={() => del(c)}>מחק</Button>
+          </div>
+        ))}
+        {!rows.length && <p className="muted">אין ספירות.</p>}
+      </div>
+    </>
+  );
+}
+
+function Table({ head, rows }: { head: string[]; rows: (string | number)[][] }) {
+  if (!rows.length) return <p className="muted">אין נתונים.</p>;
+  return (
+    <div className="tbl-wrap"><table className="tbl">
+      <thead><tr>{head.map((h) => <th key={h}>{h}</th>)}</tr></thead>
+      <tbody>{rows.map((r, i) => <tr key={i}>{r.map((c, j) => <td key={j}>{c}</td>)}</tr>)}</tbody>
+    </table></div>
+  );
+}

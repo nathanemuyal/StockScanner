@@ -1,0 +1,123 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() { return request.auth != null; }
+    function adminDoc() { return get(/databases/$(database)/documents/config/admins); }
+    function isAdmin() {
+      return signedIn() && exists(/databases/$(database)/documents/config/admins)
+        && request.auth.uid in adminDoc().data.uids;
+    }
+    // Master admin only (config/admins.owner).
+    function isOwner() {
+      return signedIn() && exists(/databases/$(database)/documents/config/admins)
+        && adminDoc().data.get("owner", null) == request.auth.uid;
+    }
+    // Signed in (password re-entered) within the last 5 minutes.
+    function recentLogin() {
+      return request.time < timestamp.value(request.auth.token.auth_time * 1000) + duration.value(5, 'm');
+    }
+    function settings() { return get(/databases/$(database)/documents/config/settings).data; }
+    function myUser() { return get(/databases/$(database)/documents/users/$(request.auth.uid)).data; }
+    function isApproved() {
+      return signedIn()
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && myUser().status == "approved";
+    }
+
+    match /config/settings {
+      allow read: if signedIn();
+      allow write: if isAdmin();
+    }
+    // Admin list: any admin reads; only the owner (master) changes it.
+    // Legacy doc without `owner`: an admin may claim ownership for themselves.
+    match /config/admins {
+      allow read: if isAdmin();
+      allow create, update: if isAdmin()
+        && request.resource.data.owner is string
+        && request.resource.data.owner in request.resource.data.uids
+        && (
+          (resource.data.get("owner", null) != null
+            && request.auth.uid == resource.data.owner
+            && request.resource.data.owner == resource.data.owner)
+          || (resource.data.get("owner", null) == null
+            && request.resource.data.owner == request.auth.uid)
+        );
+    }
+    match /config/{doc} {
+      allow read: if isAdmin();
+      allow write: if isAdmin() && doc != "admins";
+    }
+
+    match /catalog/{chunk} {
+      allow read: if isApproved() || isAdmin();
+      allow write: if isAdmin();
+    }
+
+    match /areas/{areaId} {
+      allow read: if isApproved() || isAdmin();
+      allow create, delete: if isAdmin();
+      allow update: if isAdmin()
+        || (isApproved() && settings().areaMode == "self"
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(["assignedUid"])
+            && (
+              // claim a free area for myself
+              (resource.data.assignedUid == null && request.resource.data.assignedUid == request.auth.uid)
+              // release my own area
+              || (resource.data.assignedUid == request.auth.uid && request.resource.data.assignedUid == null)
+            ));
+    }
+
+    match /users/{uid} {
+      allow read: if isAdmin() || (signedIn() && request.auth.uid == uid);
+      allow create: if signedIn() && request.auth.uid == uid
+        && request.resource.data.status == "pending"
+        && request.resource.data.areaId == null
+        && request.resource.data.joinToken == settings().joinToken;
+      allow update: if isAdmin()
+        || (signedIn() && request.auth.uid == uid
+            && (
+              request.resource.data.diff(resource.data).affectedKeys().hasOnly(["lastSeen"])
+              || (settings().areaMode == "self"
+                  && resource.data.status == "approved"
+                  && request.resource.data.diff(resource.data).affectedKeys().hasOnly(["lastSeen", "areaId"]))
+            ));
+      allow delete: if isAdmin();
+    }
+
+    match /unknownItems/{itemId} {
+      allow create: if isAdmin()
+        || (isApproved()
+            && request.resource.data.uid == request.auth.uid
+            && request.resource.data.status == "open");
+      allow read: if isAdmin() || (isApproved() && resource.data.uid == request.auth.uid);
+      allow update, delete: if isAdmin();
+    }
+
+    match /barcodeAliases/{barcode} {
+      allow read: if isApproved() || isAdmin();
+      allow write: if isAdmin();
+    }
+
+    match /extraProducts/{sku} {
+      allow read: if isApproved() || isAdmin();
+      allow write: if isAdmin();
+    }
+
+    // Audit log of count resets: only the owner right after re-authenticating; immutable.
+    match /resets/{id} {
+      allow create: if isOwner() && recentLogin() && request.resource.data.by == request.auth.uid;
+      allow read: if isAdmin();
+      allow update, delete: if false;
+    }
+
+    match /counts/{countId} {
+      allow read: if isApproved() || isAdmin();
+      allow create, update: if isAdmin()
+        || (isApproved()
+            && request.resource.data.uid == request.auth.uid
+            && request.resource.data.areaId == myUser().areaId);
+      allow delete: if isAdmin() || (isApproved() && resource.data.uid == request.auth.uid);
+    }
+  }
+}

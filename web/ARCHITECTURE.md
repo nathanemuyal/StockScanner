@@ -1,0 +1,125 @@
+# Stock Scanner Cloud (web) — architecture spec
+
+Browser app (iPhone Safari + Android Chrome) for 15 workers + 1 admin counting stock
+together, synced live through Firebase (free Spark plan — NO Cloud Functions, NO Cloud
+Storage; only Auth + Firestore + Hosting). The native Android app in `app/` is untouched.
+
+All UI text is **Hebrew, RTL** (`<html dir="rtl" lang="he">`). Mobile-first, big touch targets.
+
+## Stack
+- Vite + React 18 + TypeScript, in `web/`. Firebase JS SDK v10 (modular).
+- Excel: `xlsx` (SheetJS) for import/export in the browser.
+- Barcode scanning: `barcode-detector` npm polyfill (zxing-wasm; works on iOS Safari) over
+  `getUserMedia` (rear camera). Formats: qr_code, data_matrix, ean_13, ean_8, upc_a, upc_e,
+  code_128, code_39, itf.
+- QR display in admin: `qrcode` npm package.
+- Tests: Vitest for pure logic; Firestore rules tested with `@firebase/rules-unit-testing`
+  against the Firestore emulator (`firebase-tools` as devDependency, run via `npx`).
+
+## Roles & auth
+- **Admin ("master user")**: Firebase Email/Password account. Admin uid(s) listed in
+  `config/admins` doc `{ uids, owner, members: { [uid]: { email, addedAt } } }` (created once by
+  hand / setup script with `uids` only). `owner` = the master; if missing, `uids[0]` is treated as
+  owner and `owner` is written on the first admin-management action.
+- **Co-admins**: every uid in `uids` gets the full admin panel. Only the owner can change
+  `config/admins` (tab "מנהלים": create the Email/Password account via a secondary Firebase app so
+  the owner stays signed in, or add by UID; remove = arrayRemove, the login account remains).
+- **Worker**: Firebase **Anonymous** auth. Joins by scanning a QR → URL
+  `https://<host>/join?t=<joinToken>`. Enters name + phone → creates `users/{uid}` with
+  `status: "pending"`. Admin approves → `"approved"` (or `"blocked"`). Worker waits on a
+  "waiting for approval" screen that listens live and continues automatically.
+  Anonymous session persists in the browser (IndexedDB) so the worker stays logged in.
+
+## Firestore data model
+```
+config/admins      { uids: string[], owner: string, members: { [uid]: { email, addedAt } } }
+config/settings    { joinToken: string, areaMode: "assigned" | "self",
+                     catalogVersion: number, catalogChunks: number,
+                     catalogFileName: string, catalogUploadedAt: Timestamp }
+catalog/{chunkIdx} { idx: number, version: number, products: Product[] }   // ≤ 400 products/chunk
+areas/{areaId}     { name: string, locationPrefixes: string[], assignedUid: string | null,
+                     createdAt }
+users/{uid}        { name, phone, status: "pending"|"approved"|"blocked",
+                     areaId: string | null, joinToken, createdAt, lastSeen }
+counts/{countId}   { sku, barcode, description, location, areaId, uid, userName,
+                     quantityType: "יחידות"|"אריזות"|"מעורב" (Android strings), packageContent, packageCount,
+                     looseUnits, quantity, createdAt (first count = Android rowOrder), updatedAt }
+unknownItems/{id}  { barcode, description, quantity, location, areaId, uid, userName,
+                     status: "open"|"linked"|"added"|"rejected", sku?, createdAt }
+barcodeAliases/{barcode} { sku, createdAt }                                  // admin only write
+extraProducts/{sku}      { sku, barcode, description, location, extra }      // admin only write
+```
+- Unknown barcode flow: a worker scanning a barcode not in the catalog creates an `unknownItems`
+  doc (worker: create own "open" + read own; admin: all). Admin tab "לא מוכרים" links it to an
+  existing SKU (alias + quantity added to `counts`), adds it as a new product (`extraProducts`
+  + count) or rejects it. `loadCatalog()` merges aliases/extraProducts over the chunked catalog;
+  export includes extra products plus a "לא מוכרים" sheet of still-open items.
+- `Product` = `{ sku, barcode, description, location, extra: Record<string,string> }`
+  (`extra` keeps every other column of the original Excel). Optional `barcodes: {barcode, role, content, seq}[]`
+  = rows of the "ברקודים כפולים" sheet (Android BarcodeEntity), indexed in `loadCatalog` (`byBarcode`, `info`, `barcodeRows`).
+  `sku` (מקט) is ALWAYS a string — never lose leading zeros.
+- Catalog is chunked (not one doc per product) to stay far below the free-tier read quota:
+  a worker loads all chunks once per `catalogVersion` and caches them (Firestore persistent
+  cache). Upload of a new Excel: write chunks with `version = old+1`, then bump
+  `config/settings.catalogVersion`/`catalogChunks`, then delete stale chunks.
+- `countId` = `${location}__${sku}__${barcode}` (lib/counts.ts, like Android's (sku, location, barcode) row; a package
+  and a unit barcode on one shelf are two rows). Old `${location}__${sku}` docs are still read. A second worker
+  counting the same row overwrites it (last-write-wins). Scanning a מקט instead of a barcode counts under the primary barcode.
+- `quantity` is always the total units: units → quantity; packages → packageContent*packageCount;
+  mixed → packageContent*packageCount + looseUnits.
+
+## Excel (parity with the Android app — spec at the top of `lib/excel.ts`)
+Import: first sheet `מקט`, `ברקוד` required (`תאור`, `מיקום` optional); optional 2nd sheet "ברקודים כפולים"
+(`מקט`, `ברקוד`, `תפקיד`, `תכולה`). Export (admin ExportTab) downloads two files:
+`<date>_<base>_original_locations_quantities.xlsx` (Sheet1 detail + "סיכום" identical to Android, plus web-only
+"לפי מיקום" and "לא מוכרים") and `<date>_<base>_original_multiple_barcodes.xlsx`. Only counted rows are written.
+
+## Areas
+- `areaMode = "assigned"`: admin assigns an area to each worker; worker sees only that area.
+- `areaMode = "self"`: worker picks an area from the list (one worker per area —
+  taken areas are shown disabled; worker can release theirs).
+- Admin toggles the mode in the panel. An area may define `locationPrefixes`; when a worker
+  scans a shelf QR outside their area's prefixes, show a warning (allow override).
+
+## Security rules (summary — `web/firestore.rules`)
+- `isAdmin()` = uid in `config/admins.uids`. `config/admins` write: only `owner` (who must stay in
+  `uids` and cannot change); legacy doc without `owner`: an admin may set owner to themselves.
+- `config/*`, `catalog/*`, `areas/*` write: admin only. `config/settings` read: any signed-in
+  user (needed to validate joinToken). `catalog`, `areas` read: approved users + admin.
+- `users/{uid}` create: self only, `status == "pending"`, `joinToken` equals
+  `config/settings.joinToken`. Update by self: only `lastSeen`, and `areaId` when areaMode
+  is `self`. Admin: full write. Read: self or admin. (Workers in self mode need to see which
+  areas are taken → that comes from `areas/{id}.assignedUid`, which a worker in self mode may
+  set to own uid / clear if it is own uid or null.)
+- `counts/*` read/write: approved users (write must set `uid == request.auth.uid`, `areaId ==`
+  own user doc's `areaId`) + admin full. Delete: admin, or the worker who wrote it.
+
+## Layout of `web/`
+```
+web/
+  index.html, vite.config.ts, package.json, tsconfig.json
+  firebase.json, .firebaserc, firestore.rules, firestore.indexes.json
+  .env.example                      # VITE_FIREBASE_* keys
+  src/
+    firebase.ts                     # init app/auth/db (persistent cache), emulator switch
+    types.ts                        # all shared types above
+    lib/excel.ts                    # parse Excel -> Product[], build export workbook
+    lib/catalog.ts                  # upload (admin) / load+index by barcode & sku (worker)
+    lib/quantity.ts                 # total-units calc
+    lib/areas.ts                    # prefix matching
+    main.tsx, App.tsx               # router: /join, /, /admin
+    worker/...                      # worker screens (agent B)
+    admin/...                       # admin screens (agent C)
+    ui/...                          # shared small components + RTL styles
+  tests/                            # vitest + rules tests
+```
+Local dev: `npm run dev` with `VITE_USE_EMULATOR=1` + `npx firebase emulators:start`
+(auth + firestore, project id `demo-stockscanner`), so everything runs without a real project.
+
+## Count reset (owner only)
+`ExportTab` ends with a danger section (`ResetSection`) shown only to `config/admins.owner`. Flow: re-type
+password -> `reauthenticateWithCredential` (wrong password = nothing happens; password is never stored) ->
+optional backup export -> audit doc `resets/{id}` {by, byEmail, at, counts, unknownItems} -> delete all
+`counts` and `unknownItems` in batches of 400. Catalog, aliases, extraProducts, areas, users, settings stay.
+Rules: `resets` create requires `isOwner() && recentLogin()` (auth_time within 5 min) and `by == uid`;
+read admin; immutable. Workers' live listeners just see their rows vanish; a later save creates a new row.
