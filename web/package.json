@@ -10,7 +10,9 @@
     "test": "vitest run --exclude tests/rules.test.ts",
     "test:rules": "firebase emulators:exec --only firestore --project demo-stockscanner \"vitest run tests/rules.test.ts --config vitest.rules.config.ts\"",
     "emulators": "firebase emulators:start --only auth,firestore --project demo-stockscanner",
-    "test:e2e": "firebase emulators:exec --only auth,firestore --project demo-stockscanner \"playwright test\""
+    "test:e2e": "firebase emulators:exec --only auth,firestore --project demo-stockscanner \"playwright test\"",
+    "fetch:datasets": "node scripts/fetch-datasets.mjs",
+    "bench:scan": "vitest run --config vitest.bench.config.ts"
   },
   "dependencies": {
     "firebase": "^10.14.1",
@@ -24,12 +26,16 @@
   "devDependencies": {
     "@firebase/rules-unit-testing": "^3.0.4",
     "@playwright/test": "^1.65.2",
+    "@jsquash/webp": "^1.5.0",
+    "@types/pngjs": "^6.0.5",
     "@types/qrcode": "^1.5.6",
     "@types/react": "^18.3.32",
     "@types/react-dom": "^18.3.7",
     "@vitejs/plugin-react": "^4.7.0",
+    "bwip-js": "^4.11.4",
     "firebase-tools": "^13.35.1",
     "jpeg-js": "^0.4.4",
+    "pngjs": "^7.0.0",
     "typescript": "^5.9.3",
     "vite": "^5.4.21",
     "vite-plugin-pwa": "^2.0.0",

@@ -6,3 +6,4 @@ dist
 .firebase
 test-results
 playwright-report
+tests/fixtures/datasets/

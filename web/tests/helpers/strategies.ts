@@ -26,6 +26,7 @@ export const pipeline = (opts: Partial<PipelineOptions> = {}): Strategy => async
   // Later cycles are resampled slightly differently, like successive hand-held frames (never bit-identical).
   const jittered = new Map<number, RawImage>();
   for (let i = 0; i < frames.length * 3; i++) {
+    lastRun.frames = i + 1;
     const cycle = Math.floor(i / frames.length);
     let f = frames[i % frames.length];
     if (cycle > 0) {
@@ -33,6 +34,27 @@ export const pipeline = (opts: Partial<PipelineOptions> = {}): Strategy => async
       f = jittered.get(i)!;
     }
     const cands = await scanFrame(nodeReader, f, { mode, effort: "live", passes: planner.plan(f.width, f.height), ...opts });
+    planner.report(cands);
+    const hit = consensus.offer(pickAimed(cands, f.width, f.height));
+    if (hit) return hit;
+  }
+  return null;
+};
+
+/** Frames decoded by the last `pipeline`/`steady` run before it answered (speed: frames per accepted scan). */
+export const lastRun = { frames: 0 };
+
+/**
+ * A phone held still on the code: the camera keeps delivering the SAME picture, so any pass that misreads it once
+ * misreads it on every frame. The worst case for a consensus of consecutive frames.
+ */
+export const steady = (opts: Partial<PipelineOptions> = {}, n = 14): Strategy => async (frames, mode) => {
+  const consensus = createScanConsensus();
+  const planner = createLivePlanner();
+  const f = frames[0];
+  for (let i = 0; i < n; i++) {
+    lastRun.frames = i + 1;
+    const cands = await scanFrame(nodeReader, f, { mode, effort: "live", passes: planner.plan(f.width, f.height), currentLocation: "07017001", ...opts });
     planner.report(cands);
     const hit = consensus.offer(pickAimed(cands, f.width, f.height));
     if (hit) return hit;

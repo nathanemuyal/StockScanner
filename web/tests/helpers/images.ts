@@ -6,7 +6,7 @@ import { grayToRaw, resizeGray, rotateGray as rotate, toGray, type Gray, type Ra
 export const ASSETS = path.resolve(__dirname, "../../../app/src/androidTest/assets");
 
 export function loadJpeg(rel: string): RawImage {
-  const buf = fs.readFileSync(path.join(ASSETS, rel));
+  const buf = fs.readFileSync(path.resolve(ASSETS, rel)); // relative to the Android assets, or absolute
   const d = jpeg.decode(buf, { useTArray: true, formatAsRGBA: true });
   return { data: new Uint8ClampedArray(d.data.buffer, d.data.byteOffset, d.data.byteLength), width: d.width, height: d.height };
 }
