@@ -52,6 +52,8 @@ export interface Candidate {
   corners: Corner[];
   /** Index (in the pass list used) of the pass that read it. */
   passIndex?: number;
+  /** 1D: how many scan lines agreed on the value. */
+  lines?: number;
 }
 
 // ---------- validation (BarcodeValidator.kt) ----------
@@ -251,7 +253,7 @@ export interface Pass {
   cy?: number;
   /** Rotate the crop by this many degrees before decoding (for diagonal 1D codes). */
   rotate?: number;
-  /** Upscale factor; "auto" picks one that lifts the crop to ~1200 px (max 3x, never below 1x). */
+  /** Upscale factor; "auto" picks one that lifts the crop to ~1200 px (2x to 3x). */
   scale: number | "auto";
   prep: "none" | "stretch" | "thick" | "adaptive";
   binarizer?: ReadOptions["binarizer"];
@@ -283,7 +285,7 @@ function toCandidates(hits: RawHit[], back: (p: Corner) => Corner, minLines: num
     const p = h.position;
     const corners = [p.topLeft, p.topRight, p.bottomRight, p.bottomLeft].map(back);
     out.push({
-      value: h.text, format: h.format, corners,
+      value: h.text, format: h.format, corners, ...(is2D(h.format) ? {} : { lines: h.lineCount }),
       cx: corners.reduce((s, c) => s + c.x, 0) / 4, cy: corners.reduce((s, c) => s + c.y, 0) / 4,
     });
   }
@@ -323,7 +325,7 @@ export function liveExtras(width: number, height: number): Pass[] {
 }
 
 function usefulExtras(width: number, height: number): Pass[] {
-  // "auto" on a frame that is already >= 1200 px does nothing: skip it.
+  // "auto" (2x or more) of a frame already >= 1200 px costs too much for what it adds: the center crops cover it.
   return EXTRA_PASSES.filter((p) => !(p.scale === "auto" && p.frac === 1 && Math.max(width, height) >= 1200));
 }
 
@@ -367,6 +369,41 @@ export function isShelfLabel(c: Pick<Candidate, "value" | "format">, currentLoca
   return c.value === currentLocation || shape(c.value) === shape(currentLocation);
 }
 
+/** A 1D read agreed on by fewer scan lines than this is checked against an enlarged copy of the code (`contradicted`). */
+export const STRONG_LINES = 8;
+const LINEAR_ZX_FORMATS = PRODUCT_ZX_FORMATS.filter((f) => !is2D(f));
+
+/**
+ * True when a 1D read is contradicted by a decode of the same spot of the original frame enlarged ~2.5x: a different
+ * value read there by more scan lines than this value got. Enlarging (bilinear) gives zxing sub-pixel edges; a misread
+ * caused by ink spread, blur or resampling changes, a true read stays. Applied to weak reads (< STRONG_LINES lines) and
+ * to every 1D read of an extra pass (resampled / binarized / rotated pixels). Measured on the zxing-cpp samples and the
+ * synthetic stress set: it rejects all 7 checksum-valid weak misreads (e.g. UPC-A 023942431015 read as EAN-13
+ * 9074932437075 by 3 lines, accepted by the still and live pipeline before) and the extra-pass misreads (UPC-E read as
+ * 00114455 by 60 lines after adaptive binarization, as 01232585 by 42 lines at half size), and none of the 94 correct
+ * weak reads; no pass lost a correct read.
+ */
+async function contradicted(read: Reader, gray: Gray, c: Candidate): Promise<boolean> {
+  const [p0, p1, p2, p3] = c.corners;
+  const len = Math.max(Math.hypot(p1.x - p0.x, p1.y - p0.y), Math.hypot(p2.x - p3.x, p2.y - p3.y), 1);
+  const xs = c.corners.map((p) => p.x), ys = c.corners.map((p) => p.y), m = len * 0.15;
+  let y0 = Math.min(...ys) - m, y1 = Math.max(...ys) + m;
+  if (y1 - y0 < len * 0.4) { y0 = c.cy - len * 0.2; y1 = c.cy + len * 0.2; }
+  const x0 = Math.max(0, Math.floor(Math.min(...xs) - m)), x1 = Math.min(gray.width, Math.ceil(Math.max(...xs) + m));
+  y0 = Math.max(0, Math.floor(y0)); y1 = Math.min(gray.height, Math.ceil(y1));
+  if (x1 - x0 < 8 || y1 - y0 < 2) return false;
+  const k = Math.max(1.5, Math.min(2.5, 1600 / Math.max(x1 - x0, y1 - y0)));
+  const up = resizeGray(cropGray(gray, x0, y0, x1 - x0, y1 - y0), (x1 - x0) * k, (y1 - y0) * k);
+  const hits = await read(grayToRaw(up), { formats: LINEAR_ZX_FORMATS, ...OPTS_BASE });
+  let same = c.lines ?? 0, other = 0;
+  for (const o of toCandidates(hits, (p) => ({ x: x0 + p.x / k, y: y0 + p.y / k }), 1).map(normalizeCandidate)) {
+    if (!isValidValue(o.value, o.format) || !samePlace(c, o)) continue;
+    if (o.value === c.value) same = Math.max(same, o.lines ?? 0);
+    else other = Math.max(other, o.lines ?? 0);
+  }
+  return other > same;
+}
+
 /**
  * Decode one frame/photo into validated candidates in the frame's own pixel coordinates.
  * In "still" mode a 1D code found only after image preprocessing must be confirmed by a second pass
@@ -385,7 +422,8 @@ export async function scanFrame(read: Reader, img: RawImage, opts: PipelineOptio
     const x = Math.max(0, Math.min(img.width - w, Math.round(img.width * (pass.cx ?? 0.5) - w / 2)));
     const y = Math.max(0, Math.min(img.height - h, Math.round(img.height * (pass.cy ?? 0.5) - h / 2)));
     let g = pass.frac === 1 ? gray : cropGray(gray, x, y, w, h);
-    const scale = pass.scale === "auto" ? Math.max(1, Math.min(3, 1200 / Math.max(w, h))) : pass.scale;
+    // "auto": at least 2x - a bilinear 1.25x of 1 px modules makes uneven bars (measured: EAN-8 72900437 read as 12900237)
+    const scale = pass.scale === "auto" ? Math.max(2, Math.min(3, 1200 / Math.max(w, h))) : pass.scale;
     if (scale !== 1) g = resizeGray(g, g.width * scale, g.height * scale);
     const preRot = g;
     if (pass.rotate) g = rotateGray(g, pass.rotate);
@@ -403,12 +441,18 @@ export async function scanFrame(read: Reader, img: RawImage, opts: PipelineOptio
       }
       return { x: x + px / scale, y: y + py / scale };
     };
-    const found = dropConflicts(toCandidates(hits, back, pass.prep === "none" && !pass.rotate ? MIN_LINES_PLAIN : MIN_LINES_PREP)
+    let found: Candidate[] = dropConflicts(toCandidates(hits, back, pass.prep === "none" && !pass.rotate ? MIN_LINES_PLAIN : MIN_LINES_PREP)
       .map(normalizeCandidate)
       .filter((c) => isValidValue(c.value, c.format))
       .filter((c) => opts.mode === "location" || !isShelfLabel(c, opts.currentLocation))
       .filter((c) => passesQuietZone(c, gray)))
       .map((c) => ({ ...c, passIndex }));
+    const suspect = (c: Candidate) => c.lines !== undefined && (c.lines < STRONG_LINES || !isNoop(pass));
+    if (found.some(suspect)) {
+      const kept: Candidate[] = [];
+      for (const c of found) if (!suspect(c) || !(await contradicted(read, gray, c))) kept.push(c);
+      found = kept;
+    }
     if (!found.length) continue;
     if (!strict || isNoop(pass) || found.some((c) => is2D(c.format))) return found;
     for (const c of found) {
