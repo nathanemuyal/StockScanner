@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyOverlay, indexCatalog } from "../src/lib/catalog";
+import { applyOverlay, defineBarcode, indexCatalog } from "../src/lib/catalog";
 import { countId, legacyCountId, unitsQuantity } from "../src/lib/counts";
 import type { Product } from "../src/types";
 
@@ -47,5 +47,27 @@ describe("count ids and quantities", () => {
   });
   it("unitsQuantity builds a plain units quantity", () => {
     expect(unitsQuantity(7)).toMatchObject({ quantity: 7, packageContent: 0, packageCount: 0, looseUnits: 0 });
+  });
+});
+
+describe("defineBarcode (admin ties an unknown scan to a catalog מקט)", () => {
+  const base = indexCatalog([p("0003", "111", "חלב"), p("2", "222")]);
+
+  it("catalog מקט: the barcode becomes an alias of that product", () => {
+    const r = defineBarcode(base, "999", " 0003 ");
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.product.description).toBe("חלב");
+    expect(r.catalog.byBarcode.get("999")?.sku).toBe("0003");
+    expect(r.catalog.list).toHaveLength(2);
+    expect(base.byBarcode.has("999")).toBe(false);
+  });
+  it("never creates a new מקט", () => {
+    const r = defineBarcode(base, "999", "55");
+    expect(r).toEqual({ ok: false, error: "המקט 55 לא קיים בקטלוג" });
+  });
+  it("rejects an empty מקט and a barcode that already has an owner", () => {
+    expect(defineBarcode(base, "999", "  ").ok).toBe(false);
+    expect(defineBarcode(base, "111", "2")).toMatchObject({ ok: false });
   });
 });

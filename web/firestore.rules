@@ -99,9 +99,10 @@ service cloud.firestore {
       allow write: if isAdmin();
     }
 
+    // New מקטים are not allowed: only the uploaded catalog's מקטים. Old docs stay readable.
     match /extraProducts/{sku} {
       allow read: if isApproved() || isAdmin();
-      allow write: if isAdmin();
+      allow write: if false;
     }
 
     // Audit log of count resets: only the owner right after re-authenticating; immutable.

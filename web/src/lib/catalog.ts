@@ -156,3 +156,22 @@ async function loadBaseCatalog(force: boolean): Promise<Catalog> {
   cache = indexCatalog(chunks.flatMap((c) => c.products), version);
   return cache;
 }
+
+export type DefineResult =
+  | { ok: true; product: Product; catalog: Catalog }
+  | { ok: false; error: string };
+
+/**
+ * Admin met a barcode that is not in the catalog while counting: tie it to an existing מקט on the spot
+ * (barcodeAliases). New מקטים are never created — only מקטים of the uploaded catalog are allowed.
+ * Returns the catalog as it will look once the alias doc is written.
+ */
+export function defineBarcode(cat: Catalog, barcode: string, sku: string): DefineResult {
+  const s = sku.trim();
+  if (!s) return { ok: false, error: "יש להזין מקט" };
+  const owner = cat.byBarcode.get(barcode);
+  if (owner) return { ok: false, error: `הברקוד כבר משויך למקט ${owner.sku}` };
+  const product = cat.bySku.get(s);
+  if (!product) return { ok: false, error: `המקט ${s} לא קיים בקטלוג` };
+  return { ok: true, product, catalog: applyOverlay(cat, [[barcode, s]], []) };
+}

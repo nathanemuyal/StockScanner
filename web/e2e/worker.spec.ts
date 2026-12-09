@@ -207,21 +207,16 @@ test.describe("worker counting", () => {
     await ctx_close(admin, w);
   });
 
-  test("admin can reject an unknown item or add it as a new product", async ({ browser }) => {
+  test("admin can reject an unknown item; there is no way to add a new מקט", async ({ browser }) => {
     await seedBase({ areas: ["מחסן א"] });
     const admin = await newUser(browser);
     await setDocRest("unknownItems/u1", { barcode: "111", description: "אחד", quantity: 1, location: "A-1", areaId: "area1", uid: "w", userName: "w", status: "open" });
-    await setDocRest("unknownItems/u2", { barcode: "222", description: "שניים", quantity: 2, location: "A-1", areaId: "area1", uid: "w", userName: "w", status: "open" });
     await adminLogin(admin.page);
     await adminTab(admin.page, "לא מוכרים");
+    await expect(admin.page.getByRole("button", { name: "שייך למוצר קיים" })).toBeVisible();
+    await expect(admin.page.getByRole("button", { name: "הוסף כמוצר חדש" })).toHaveCount(0);
     await admin.page.locator(".card", { hasText: "111" }).getByRole("button", { name: "דחה" }).click();
     await expect.poll(async () => (await getDocRest("unknownItems/u1"))!.status).toBe("rejected");
-    await admin.page.locator(".card", { hasText: "222" }).getByRole("button", { name: "הוסף כמוצר חדש" }).click();
-    await admin.page.getByLabel("מקט").fill("5555");
-    await admin.page.getByLabel("תיאור").fill("מוצר חדש");
-    await admin.page.getByRole("button", { name: "הוסף", exact: true }).click();
-    await expect.poll(async () => (await getDocRest("extraProducts/5555"))?.barcode).toBe("222");
-    expect((await listDocsRest("counts")).some((c) => c.data.sku === "5555" && c.data.quantity === 2)).toBe(true);
     await admin.ctx.close();
   });
 });

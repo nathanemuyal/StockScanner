@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { collection, deleteDoc, doc, onSnapshot, query, serverTimestamp, setDoc, where } from "firebase/firestore";
 import { db } from "../firebase";
 import type { Area, CountDoc, Product, UnknownItem, UserDoc } from "../types";
-import { loadCatalog, type Catalog } from "../lib/catalog";
+import { defineBarcode, loadCatalog, type Catalog } from "../lib/catalog";
 import { findCatalogCode, nearCatalogCodes } from "../lib/codeMatch";
 import { locationInArea } from "../lib/areas";
 import Screen from "../ui/Screen";
@@ -15,9 +15,13 @@ import "./worker.css";
 
 type Mode = "idle" | "scanLoc" | "scanProd" | "search" | "qty";
 
-interface Props { me: UserDoc; area: Area | null; onRelease?: () => void }
+interface Props {
+  me: UserDoc; area: Area | null; onRelease?: () => void;
+  /** admin: an unknown barcode can be tied to a מקט right here instead of going to the "לא מוכרים" queue */
+  canDefine?: boolean;
+}
 
-export default function Counting({ me, area, onRelease }: Props) {
+export default function Counting({ me, area, onRelease, canDefine }: Props) {
   const [catalog, setCatalog] = useState<Catalog | null>(null);
   const [loadErr, setLoadErr] = useState(false);
   // Remember the active location on this phone, so closing the app mid-shelf doesn't lose it.
@@ -82,6 +86,20 @@ export default function Counting({ me, area, onRelease }: Props) {
     setNotFound(null);
     setMsg("נשלח למנהל");
     setMode("scanProd");
+  };
+
+  /** Admin: tie the unknown code to a מקט of the catalog, then count it straight away. */
+  const defineAndCount = (code: string, sku: string): string | null => {
+    if (!catalog) return "הקטלוג לא נטען";
+    const r = defineBarcode(catalog, code, sku);
+    if (!r.ok) return r.error;
+    // offline-safe: the catalog is updated locally now, the write syncs when online
+    setDoc(doc(db, "barcodeAliases", code), { sku: r.product.sku, createdAt: serverTimestamp() })
+      .catch(() => setMsg("שמירת השיוך נכשלה"));
+    setCatalog(r.catalog);
+    setMsg(`הברקוד שויך למקט ${r.product.sku}`);
+    pick(r.product, code);
+    return null;
   };
 
   const existing = useMemo(
@@ -191,7 +209,10 @@ export default function Counting({ me, area, onRelease }: Props) {
         </Notice>
       )}
       {notFound && (location
-        ? <UnknownForm barcode={notFound} onSend={sendUnknown} onCancel={() => setNotFound(null)} />
+        ? canDefine
+          ? <DefineForm barcode={notFound} catalog={catalog} onDefine={defineAndCount} onCancel={() => setNotFound(null)}
+            onRescan={() => { setNotFound(null); setMode("scanProd"); }} />
+          : <UnknownForm barcode={notFound} onSend={sendUnknown} onCancel={() => setNotFound(null)} />
         : <Notice kind="error">⚠️ ברקוד לא נמצא בקטלוג: {notFound}</Notice>)}
 
       {mode === "qty" && product && location ? (
@@ -269,6 +290,45 @@ function UnknownForm({ barcode, onSend, onCancel }: {
         <Button type="submit" disabled={!valid}>שלח למנהל</Button>
         <Button type="button" variant="secondary" onClick={onCancel}>ביטול</Button>
       </div>
+    </form>
+  );
+}
+
+/** Admin: tie the unknown barcode to a מקט of the catalog — type it or pick a product. New מקטים are not allowed. */
+function DefineForm({ barcode, catalog, onDefine, onCancel, onRescan }: {
+  barcode: string; catalog: Catalog;
+  onDefine: (code: string, sku: string) => string | null;
+  onCancel: () => void; onRescan: () => void;
+}) {
+  const [sku, setSku] = useState("");
+  const [find, setFind] = useState("");
+  const [err, setErr] = useState("");
+  const typed = sku.trim();
+  const known = catalog.bySku.get(typed);
+  const results = useMemo(() => {
+    const words = find.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    if (find.trim().length < 2) return [];
+    return catalog.list.filter((p) => { const h = `${p.sku} ${p.description}`.toLowerCase(); return words.every((w) => h.includes(w)); }).slice(0, 15);
+  }, [catalog, find]);
+  const submit = (s: string) => setErr(onDefine(barcode, s) ?? "");
+  return (
+    <form className="card" style={{ display: "flex", flexDirection: "column", gap: 10 }}
+      onSubmit={(e) => { e.preventDefault(); if (known) submit(typed); }}>
+      <Notice kind="warning">ברקוד לא נמצא בקטלוג — שייך אותו למקט מהקטלוג וספור<div className="w-code" dir="ltr">{barcode}</div></Notice>
+      <label>מקט<input dir="ltr" value={sku} onChange={(e) => { setSku(e.target.value); setErr(""); }} autoFocus /></label>
+      {typed && (known
+        ? <small>מוצר: <b>{known.description || known.sku}</b> — הברקוד יתווסף אליו</small>
+        : <small className="muted">המקט לא קיים בקטלוג</small>)}
+      {err && <Notice kind="error">{err}</Notice>}
+      <div className="w-row">
+        <Button type="submit" disabled={!known}>שייך וספור</Button>
+        <Button type="button" variant="secondary" onClick={onRescan}>סרוק שוב</Button>
+        <Button type="button" variant="secondary" onClick={onCancel}>ביטול</Button>
+      </div>
+      <label>או חפש מוצר מהקטלוג (מקט / תיאור)<input value={find} onChange={(e) => setFind(e.target.value)} /></label>
+      {results.map((p) => (
+        <Button key={p.sku} type="button" block variant="secondary" onClick={() => submit(p.sku)}>{p.description || p.sku} · {p.sku}</Button>
+      ))}
     </form>
   );
 }
