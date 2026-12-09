@@ -158,22 +158,20 @@ async function loadBaseCatalog(force: boolean): Promise<Catalog> {
 }
 
 export type DefineResult =
-  | { ok: true; kind: "link" | "new"; product: Product; catalog: Catalog }
+  | { ok: true; product: Product; catalog: Catalog }
   | { ok: false; error: string };
 
 /**
- * Admin met a barcode that is not in the catalog while counting: tie it to a מקט on the spot.
- * An existing מקט gets the barcode as an alias; a new one becomes an extra product with this barcode.
- * Returns the catalog as it will look once the matching barcodeAliases / extraProducts doc is written.
+ * Admin met a barcode that is not in the catalog while counting: tie it to an existing מקט on the spot
+ * (barcodeAliases). New מקטים are never created — only מקטים of the uploaded catalog are allowed.
+ * Returns the catalog as it will look once the alias doc is written.
  */
-export function defineBarcode(cat: Catalog, barcode: string, sku: string, description: string): DefineResult {
+export function defineBarcode(cat: Catalog, barcode: string, sku: string): DefineResult {
   const s = sku.trim();
   if (!s) return { ok: false, error: "יש להזין מקט" };
-  if (s.includes("/")) return { ok: false, error: "מקט לא יכול להכיל /" };
   const owner = cat.byBarcode.get(barcode);
   if (owner) return { ok: false, error: `הברקוד כבר משויך למקט ${owner.sku}` };
-  const existing = cat.bySku.get(s);
-  if (existing) return { ok: true, kind: "link", product: existing, catalog: applyOverlay(cat, [[barcode, s]], []) };
-  const product: Product = { sku: s, barcode, description: description.trim(), location: "", extra: {} };
-  return { ok: true, kind: "new", product, catalog: applyOverlay(cat, [], [product]) };
+  const product = cat.bySku.get(s);
+  if (!product) return { ok: false, error: `המקט ${s} לא קיים בקטלוג` };
+  return { ok: true, product, catalog: applyOverlay(cat, [[barcode, s]], []) };
 }

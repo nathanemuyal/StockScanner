@@ -47,12 +47,14 @@ counts/{countId}   { sku, barcode, description, location, areaId, uid, userName,
 unknownItems/{id}  { barcode, description, quantity, location, areaId, uid, userName,
                      status: "open"|"linked"|"added"|"rejected", sku?, createdAt }
 barcodeAliases/{barcode} { sku, createdAt }                                  // admin only write
-extraProducts/{sku}      { sku, barcode, description, location, extra }      // admin only write
+extraProducts/{sku}      { sku, barcode, description, location, extra }      // legacy, read-only: no new מקטים
 ```
 - Unknown barcode flow: a worker scanning a barcode not in the catalog creates an `unknownItems`
   doc (worker: create own "open" + read own; admin: all). Admin tab "לא מוכרים" links it to an
-  existing SKU (alias + quantity added to `counts`), adds it as a new product (`extraProducts`
-  + count) or rejects it. `loadCatalog()` merges aliases/extraProducts over the chunked catalog;
+  existing SKU (alias + quantity added to `counts`) or rejects it. New מקטים are never created:
+  only the uploaded catalog's מקטים (rules make `extraProducts` read-only). When the admin counts
+  (tab "ספירה") and scans an unknown code, it is linked to a catalog מקט right there and counted.
+  `loadCatalog()` merges aliases/extraProducts over the chunked catalog;
   export includes extra products plus a "לא מוכרים" sheet of still-open items.
 - `Product` = `{ sku, barcode, description, location, extra: Record<string,string> }`
   (`extra` keeps every other column of the original Excel). Optional `barcodes: {barcode, role, content, seq}[]`

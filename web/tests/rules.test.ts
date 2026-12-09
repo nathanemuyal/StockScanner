@@ -182,8 +182,13 @@ describe("unknown barcodes", () => {
       await assertSucceeds(getDoc(doc(as("w1"), path)));
       await assertFails(getDoc(doc(as("p1"), path)));
       await assertFails(setDoc(doc(as("w1"), path), { sku: "Z" }));
-      await assertSucceeds(setDoc(doc(as("admin"), path), { sku: "Z", createdAt: serverTimestamp() }));
     }
+    await assertSucceeds(setDoc(doc(as("admin"), "barcodeAliases/123"), { sku: "Z", createdAt: serverTimestamp() }));
+  });
+  it("nobody creates new מקטים: extraProducts is read-only, even for the admin", async () => {
+    await assertFails(setDoc(doc(as("admin"), "extraProducts/NEW"), { sku: "NEW", barcode: "1", description: "", location: "", extra: {} }));
+    await assertFails(setDoc(doc(as("admin"), "extraProducts/X1"), { sku: "X1", barcode: "2", description: "", location: "", extra: {} }));
+    await assertFails(deleteDoc(doc(as("admin"), "extraProducts/X1")));
   });
 });
 

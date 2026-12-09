@@ -50,28 +50,24 @@ describe("count ids and quantities", () => {
   });
 });
 
-describe("defineBarcode (admin defines a מקט for an unknown scan)", () => {
+describe("defineBarcode (admin ties an unknown scan to a catalog מקט)", () => {
   const base = indexCatalog([p("0003", "111", "חלב"), p("2", "222")]);
 
-  it("existing מקט: the barcode becomes an alias of that product", () => {
-    const r = defineBarcode(base, "999", " 0003 ", "ignored");
-    expect(r).toMatchObject({ ok: true, kind: "link" });
+  it("catalog מקט: the barcode becomes an alias of that product", () => {
+    const r = defineBarcode(base, "999", " 0003 ");
+    expect(r.ok).toBe(true);
     if (!r.ok) return;
     expect(r.product.description).toBe("חלב");
     expect(r.catalog.byBarcode.get("999")?.sku).toBe("0003");
     expect(r.catalog.list).toHaveLength(2);
+    expect(base.byBarcode.has("999")).toBe(false);
   });
-  it("new מקט: added as a product whose primary barcode is the scanned one", () => {
-    const r = defineBarcode(base, "999", "55", " מוצר חדש ");
-    expect(r).toMatchObject({ ok: true, kind: "new", product: { sku: "55", barcode: "999", description: "מוצר חדש" } });
-    if (!r.ok) return;
-    expect(r.catalog.bySku.get("55")?.barcode).toBe("999");
-    expect(r.catalog.byBarcode.get("999")?.sku).toBe("55");
-    expect(base.bySku.has("55")).toBe(false);
+  it("never creates a new מקט", () => {
+    const r = defineBarcode(base, "999", "55");
+    expect(r).toEqual({ ok: false, error: "המקט 55 לא קיים בקטלוג" });
   });
-  it("rejects an empty מקט, a / in it, and a barcode that already has an owner", () => {
-    expect(defineBarcode(base, "999", "  ", "x").ok).toBe(false);
-    expect(defineBarcode(base, "999", "a/b", "x").ok).toBe(false);
-    expect(defineBarcode(base, "111", "2", "x")).toMatchObject({ ok: false });
+  it("rejects an empty מקט and a barcode that already has an owner", () => {
+    expect(defineBarcode(base, "999", "  ").ok).toBe(false);
+    expect(defineBarcode(base, "111", "2")).toMatchObject({ ok: false });
   });
 });

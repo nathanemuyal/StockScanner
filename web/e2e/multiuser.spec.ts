@@ -105,32 +105,37 @@ test("admin counts from the ספירה tab like a worker", async ({ browser }) =
   await admin.ctx.close();
 });
 
-test("admin defines a מקט for an unknown barcode right on the counting screen", async ({ browser }) => {
+test("admin ties an unknown barcode to a catalog מקט right on the counting screen; no new מקטים", async ({ browser }) => {
   await seedBase({ areas: ["מחסן א"] });
   const admin = await newUser(browser);
   await adminLogin(admin.page);
   await adminTab(admin.page, "ספירה");
   await setLocation(admin.page, "A-5");
-  // new מקט: created and counted without leaving the screen
-  await enterBarcode(admin.page, "5550001112223");
-  await expect(admin.page.getByText("הגדר לו מקט וספור")).toBeVisible();
-  await admin.page.getByLabel("מקט", { exact: true }).fill("9001");
-  await admin.page.getByLabel("תיאור (למקט חדש)").fill("מוצר חדש מהמדף");
-  await admin.page.getByRole("button", { name: "צור מקט וספור" }).click();
-  await saveUnits(admin.page, "4");
-  await expect.poll(async () => (await getDocRest("extraProducts/9001"))?.barcode).toBe("5550001112223");
-  await expect.poll(async () => (await countsByLoc()).find((c) => c.sku === "9001")).toMatchObject({ barcode: "5550001112223", quantity: 4, location: "A-5" });
-  // existing מקט typed in: the barcode becomes its alias
   await enterBarcode(admin.page, "5550009998887");
+  await expect(admin.page.getByText("שייך אותו למקט מהקטלוג וספור")).toBeVisible();
+  // a מקט that is not in the catalog cannot be used
+  await admin.page.getByLabel("מקט", { exact: true }).fill("9001");
+  await expect(admin.page.getByText("המקט לא קיים בקטלוג")).toBeVisible();
+  await expect(admin.page.getByRole("button", { name: "שייך וספור" })).toBeDisabled();
+  await expect(admin.page.getByText("צור מקט")).toHaveCount(0);
+  // a catalog מקט: linked and counted without leaving the screen
   await admin.page.getByLabel("מקט", { exact: true }).fill("1001");
-  await expect(admin.page.getByText("מקט קיים:")).toBeVisible();
+  await expect(admin.page.getByText("הברקוד יתווסף אליו")).toBeVisible();
   await admin.page.getByRole("button", { name: "שייך וספור" }).click();
   await saveUnits(admin.page, "2");
   await expect.poll(async () => (await getDocRest("barcodeAliases/5550009998887"))?.sku).toBe("1001");
-  // the next scan of the same code is already known
+  await expect.poll(async () => (await countsByLoc()).find((c) => c.barcode === "5550009998887")).toMatchObject({ sku: "1001", quantity: 2, location: "A-5" });
+  // picking from the search works too
+  await enterBarcode(admin.page, "5550001112223");
+  await admin.page.getByLabel("או חפש מוצר מהקטלוג (מקט / תיאור)").fill("גבינה");
+  await admin.page.getByRole("button", { name: /גבינה לבנה · 1002/ }).click();
+  await saveUnits(admin.page, "3");
+  await expect.poll(async () => (await getDocRest("barcodeAliases/5550001112223"))?.sku).toBe("1002");
+  // the next scan of a linked code is already known
   await enterBarcode(admin.page, "5550009998887");
   await expect(admin.page.getByLabel("כמות יחידות")).toBeVisible();
   expect(await listDocsRest("unknownItems")).toHaveLength(0);
+  expect(await listDocsRest("extraProducts")).toHaveLength(0);
   await admin.ctx.close();
 });
 

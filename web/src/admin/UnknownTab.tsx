@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { collection, doc, getDoc, onSnapshot, query, runTransaction, serverTimestamp, setDoc, updateDoc, where } from "firebase/firestore";
+import { collection, doc, onSnapshot, query, runTransaction, serverTimestamp, setDoc, updateDoc, where } from "firebase/firestore";
 import { db } from "../firebase";
 import Button from "../ui/Button";
 import { Notice } from "../ui/Notice";
@@ -65,7 +65,7 @@ export default function UnknownTab() {
 }
 
 function ItemCard({ row, catalog, onError }: { row: Row; catalog: Catalog | null; onError: (s: string) => void }) {
-  const [mode, setMode] = useState<"" | "link" | "add">("");
+  const [mode, setMode] = useState<"" | "link">("");
   const [busy, setBusy] = useState(false);
   const open = row.status === "open";
   const itemRef = doc(db, "unknownItems", row.id);
@@ -80,12 +80,6 @@ function ItemCard({ row, catalog, onError }: { row: Row; catalog: Catalog | null
     await writeCount(row, p.sku, p.description);
     await updateDoc(itemRef, { status: "linked", sku: p.sku });
   });
-  const add = (sku: string, description: string) => run(async () => {
-    if ((await getDoc(doc(db, "extraProducts", sku))).exists() || catalog?.bySku.has(sku)) throw new Error("המקט כבר קיים");
-    await setDoc(doc(db, "extraProducts", sku), { sku, barcode: row.barcode, description, location: "", extra: {} });
-    await writeCount(row, sku, description);
-    await updateDoc(itemRef, { status: "added", sku });
-  });
   const reject = () => run(() => updateDoc(itemRef, { status: "rejected" }));
 
   return (
@@ -95,12 +89,10 @@ function ItemCard({ row, catalog, onError }: { row: Row; catalog: Catalog | null
       {open && mode === "" && (
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
           <Button disabled={busy} onClick={() => setMode("link")}>שייך למוצר קיים</Button>
-          <Button variant="secondary" disabled={busy} onClick={() => setMode("add")}>הוסף כמוצר חדש</Button>
           <Button variant="danger" disabled={busy} onClick={reject}>דחה</Button>
         </div>
       )}
       {open && mode === "link" && <LinkPicker catalog={catalog} busy={busy} onPick={link} onCancel={() => setMode("")} />}
-      {open && mode === "add" && <AddForm initialDesc={row.description} busy={busy} onSave={add} onCancel={() => setMode("")} />}
     </div>
   );
 }
@@ -118,21 +110,5 @@ function LinkPicker({ catalog, busy, onPick, onCancel }: { catalog: Catalog | nu
       {results.map((p) => <Button key={p.sku} variant="secondary" disabled={busy} onClick={() => onPick(p)}>{p.description || p.sku} · {p.sku}</Button>)}
       <Button variant="secondary" onClick={onCancel}>ביטול</Button>
     </div>
-  );
-}
-
-function AddForm({ initialDesc, busy, onSave, onCancel }: { initialDesc: string; busy: boolean; onSave: (sku: string, desc: string) => void; onCancel: () => void }) {
-  const [sku, setSku] = useState("");
-  const [desc, setDesc] = useState(initialDesc);
-  const ok = sku.trim() !== "" && !sku.includes("/");
-  return (
-    <form style={{ display: "flex", flexDirection: "column", gap: 8 }} onSubmit={(e) => { e.preventDefault(); if (ok) onSave(sku.trim(), desc.trim()); }}>
-      <label>מקט<input dir="ltr" value={sku} onChange={(e) => setSku(e.target.value)} /></label>
-      <label>תיאור<input value={desc} onChange={(e) => setDesc(e.target.value)} /></label>
-      <div style={{ display: "flex", gap: 8 }}>
-        <Button type="submit" disabled={!ok || busy}>הוסף</Button>
-        <Button type="button" variant="secondary" onClick={onCancel}>ביטול</Button>
-      </div>
-    </form>
   );
 }

@@ -88,18 +88,16 @@ export default function Counting({ me, area, onRelease, canDefine }: Props) {
     setMode("scanProd");
   };
 
-  /** Admin: tie the unknown code to an existing or new מקט, then count it straight away. */
-  const defineAndCount = (code: string, sku: string, description: string): string | null => {
+  /** Admin: tie the unknown code to a מקט of the catalog, then count it straight away. */
+  const defineAndCount = (code: string, sku: string): string | null => {
     if (!catalog) return "הקטלוג לא נטען";
-    const r = defineBarcode(catalog, code, sku, description);
+    const r = defineBarcode(catalog, code, sku);
     if (!r.ok) return r.error;
     // offline-safe: the catalog is updated locally now, the write syncs when online
-    const write = r.kind === "link"
-      ? setDoc(doc(db, "barcodeAliases", code), { sku: r.product.sku, createdAt: serverTimestamp() })
-      : setDoc(doc(db, "extraProducts", r.product.sku), r.product);
-    write.catch(() => setMsg("שמירת המקט נכשלה"));
+    setDoc(doc(db, "barcodeAliases", code), { sku: r.product.sku, createdAt: serverTimestamp() })
+      .catch(() => setMsg("שמירת השיוך נכשלה"));
     setCatalog(r.catalog);
-    setMsg(r.kind === "link" ? `הברקוד שויך למקט ${r.product.sku}` : `נוצר מקט ${r.product.sku}`);
+    setMsg(`הברקוד שויך למקט ${r.product.sku}`);
     pick(r.product, code);
     return null;
   };
@@ -296,40 +294,40 @@ function UnknownForm({ barcode, onSend, onCancel }: {
   );
 }
 
-/** Admin: define the unknown barcode on the spot — type a מקט (existing → link, new → create) or pick a product. */
+/** Admin: tie the unknown barcode to a מקט of the catalog — type it or pick a product. New מקטים are not allowed. */
 function DefineForm({ barcode, catalog, onDefine, onCancel, onRescan }: {
   barcode: string; catalog: Catalog;
-  onDefine: (code: string, sku: string, description: string) => string | null;
+  onDefine: (code: string, sku: string) => string | null;
   onCancel: () => void; onRescan: () => void;
 }) {
   const [sku, setSku] = useState("");
-  const [desc, setDesc] = useState("");
   const [find, setFind] = useState("");
   const [err, setErr] = useState("");
-  const known = catalog.bySku.get(sku.trim());
+  const typed = sku.trim();
+  const known = catalog.bySku.get(typed);
   const results = useMemo(() => {
     const words = find.trim().toLowerCase().split(/\s+/).filter(Boolean);
     if (find.trim().length < 2) return [];
     return catalog.list.filter((p) => { const h = `${p.sku} ${p.description}`.toLowerCase(); return words.every((w) => h.includes(w)); }).slice(0, 15);
   }, [catalog, find]);
-  const submit = (s: string, d: string) => setErr(onDefine(barcode, s, d) ?? "");
+  const submit = (s: string) => setErr(onDefine(barcode, s) ?? "");
   return (
     <form className="card" style={{ display: "flex", flexDirection: "column", gap: 10 }}
-      onSubmit={(e) => { e.preventDefault(); submit(sku, desc); }}>
-      <Notice kind="warning">ברקוד לא נמצא בקטלוג — הגדר לו מקט וספור<div className="w-code" dir="ltr">{barcode}</div></Notice>
+      onSubmit={(e) => { e.preventDefault(); if (known) submit(typed); }}>
+      <Notice kind="warning">ברקוד לא נמצא בקטלוג — שייך אותו למקט מהקטלוג וספור<div className="w-code" dir="ltr">{barcode}</div></Notice>
       <label>מקט<input dir="ltr" value={sku} onChange={(e) => { setSku(e.target.value); setErr(""); }} autoFocus /></label>
-      {known
-        ? <small>מקט קיים: <b>{known.description || known.sku}</b> — הברקוד יתווסף אליו</small>
-        : <label>תיאור (למקט חדש)<input value={desc} onChange={(e) => setDesc(e.target.value)} /></label>}
+      {typed && (known
+        ? <small>מוצר: <b>{known.description || known.sku}</b> — הברקוד יתווסף אליו</small>
+        : <small className="muted">המקט לא קיים בקטלוג</small>)}
       {err && <Notice kind="error">{err}</Notice>}
       <div className="w-row">
-        <Button type="submit" disabled={!sku.trim()}>{known ? "שייך וספור" : "צור מקט וספור"}</Button>
+        <Button type="submit" disabled={!known}>שייך וספור</Button>
         <Button type="button" variant="secondary" onClick={onRescan}>סרוק שוב</Button>
         <Button type="button" variant="secondary" onClick={onCancel}>ביטול</Button>
       </div>
-      <label>או חפש מוצר קיים (מקט / תיאור)<input value={find} onChange={(e) => setFind(e.target.value)} /></label>
+      <label>או חפש מוצר מהקטלוג (מקט / תיאור)<input value={find} onChange={(e) => setFind(e.target.value)} /></label>
       {results.map((p) => (
-        <Button key={p.sku} type="button" block variant="secondary" onClick={() => submit(p.sku, "")}>{p.description || p.sku} · {p.sku}</Button>
+        <Button key={p.sku} type="button" block variant="secondary" onClick={() => submit(p.sku)}>{p.description || p.sku} · {p.sku}</Button>
       ))}
     </form>
   );
