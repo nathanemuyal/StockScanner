@@ -10,6 +10,7 @@ import WorkersTab from "./WorkersTab";
 import AreasTab from "./AreasTab";
 import JoinTab from "./JoinTab";
 import ProgressTab from "./ProgressTab";
+import LookupTab from "./LookupTab";
 import ExportTab from "./ExportTab";
 import CountTab from "./CountTab";
 import UnknownTab, { UnknownBadge } from "./UnknownTab";
@@ -22,6 +23,7 @@ const TABS = [
   ["areas", "אזורים", AreasTab],
   ["join", "QR הצטרפות", JoinTab],
   ["progress", "התקדמות", ProgressTab],
+  ["lookup", "בדיקת מלאי", LookupTab],
   ["count", "ספירה", CountTab],
   ["unknown", "לא מוכרים", UnknownTab],
   ["export", "ייצוא", ExportTab],

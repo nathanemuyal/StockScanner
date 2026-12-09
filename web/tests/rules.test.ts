@@ -232,3 +232,121 @@ describe("co-admins", () => {
     await assertSucceeds(updateDoc(ref("admin"), { owner: "admin" }));
   });
 });
+
+describe("resets (owner only, fresh login)", () => {
+  beforeEach(async () => {
+    await seed();
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), "config/admins"), { uids: ["admin", "co"], owner: "admin" });
+    });
+  });
+  const now = () => Math.floor(Date.now() / 1000);
+  const as2 = (uid: string, authTime: number) => env.authenticatedContext(uid, { auth_time: authTime }).firestore();
+  const log = (uid: string) => ({ by: uid, byEmail: "o@x.com", at: serverTimestamp(), counts: 3, unknownItems: 1 });
+
+  it("owner with fresh auth_time can create a reset log", async () => {
+    await assertSucceeds(setDoc(doc(as2("admin", now()), "resets/r1"), log("admin")));
+  });
+  it("owner with old auth_time cannot", async () => {
+    await assertFails(setDoc(doc(as2("admin", now() - 3600), "resets/r1"), log("admin")));
+  });
+  it("co-admin cannot, even with fresh login", async () => {
+    await assertFails(setDoc(doc(as2("co", now()), "resets/r1"), log("co")));
+  });
+  it("by must be the caller; no update/delete; admins read", async () => {
+    await assertFails(setDoc(doc(as2("admin", now()), "resets/r1"), log("co")));
+    await assertSucceeds(setDoc(doc(as2("admin", now()), "resets/r2"), log("admin")));
+    await assertFails(updateDoc(doc(as2("admin", now()), "resets/r2"), { counts: 0 }));
+    await assertFails(deleteDoc(doc(as2("admin", now()), "resets/r2")));
+    await assertSucceeds(getDoc(doc(as2("co", now()), "resets/r2")));
+    await assertFails(getDoc(doc(as("w1"), "resets/r2")));
+  });
+});
+
+describe("additional hardening", () => {
+  beforeEach(async () => {
+    await seed();
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await setDoc(doc(db, "users/w2"), { name: "w2", phone: "3", status: "approved", areaId: "a2", joinToken: TOKEN });
+      await setDoc(doc(db, "users/b1"), { name: "b", phone: "4", status: "blocked", areaId: "a1", joinToken: TOKEN });
+      await setDoc(doc(db, "counts/A-1__1__1"), { ...countData("w1", "a1"), updatedAt: new Date() });
+    });
+  });
+
+  it("blocked worker cannot read or write counts, catalog or unknown items", async () => {
+    await assertFails(getDoc(doc(as("b1"), "counts/A-1__1__1")));
+    await assertFails(setDoc(doc(as("b1"), "counts/A-1__9__9"), countData("b1", "a1")));
+    await assertFails(getDoc(doc(as("b1"), "catalog/0")));
+    await assertFails(setDoc(doc(as("b1"), "unknownItems/x"), { barcode: "1", uid: "b1", status: "open" }));
+  });
+
+  it("worker in another area cannot write into this area's counts, nor delete another worker's line", async () => {
+    await assertFails(setDoc(doc(as("w2"), "counts/A-1__2__2"), countData("w2", "a1")));
+    await assertFails(deleteDoc(doc(as("w2"), "counts/A-1__1__1")));
+    await assertSucceeds(setDoc(doc(as("w2"), "counts/B-1__2__2"), countData("w2", "a2")));
+  });
+
+  it("worker cannot write a count claiming another worker's uid", async () => {
+    await assertFails(setDoc(doc(as("w2"), "counts/B-1__3__3"), countData("w1", "a2")));
+    await assertFails(updateDoc(doc(as("w1"), "counts/A-1__1__1"), { uid: "w2" }));
+  });
+
+  it("same-area worker may overwrite a shared row (last write wins) but only as themselves", async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), "users/w3"), { name: "w3", phone: "5", status: "approved", areaId: "a1", joinToken: TOKEN });
+    });
+    await assertSucceeds(setDoc(doc(as("w3"), "counts/A-1__1__1"), countData("w3", "a1")));
+    await assertFails(setDoc(doc(as("w3"), "counts/A-1__1__1"), countData("w1", "a1")));
+  });
+
+  it("worker cannot write or read config/admins, nor delete users, areas or settings", async () => {
+    await assertFails(getDoc(doc(as("w1"), "config/admins")));
+    await assertFails(updateDoc(doc(as("w1"), "config/admins"), { uids: ["w1", "admin"], owner: "w1" }));
+    await assertFails(deleteDoc(doc(as("w1"), "users/w1")));
+    await assertFails(deleteDoc(doc(as("w1"), "areas/a1")));
+    await assertFails(updateDoc(doc(as("w1"), "config/settings"), { joinToken: "hacked" }));
+    await assertFails(getDoc(doc(env.unauthenticatedContext().firestore(), "config/settings")));
+  });
+
+  it("worker cannot change own status/phone/name/joinToken, only lastSeen", async () => {
+    for (const patch of [{ status: "pending" }, { name: "x" }, { phone: "9" }, { joinToken: "z" }, { areaId: "a2" }])
+      await assertFails(updateDoc(doc(as("w1"), "users/w1"), patch));
+    await assertSucceeds(updateDoc(doc(as("w1"), "users/w1"), { lastSeen: serverTimestamp() }));
+  });
+
+  it("admin can approve, assign area, delete users and clear counts", async () => {
+    await assertSucceeds(updateDoc(doc(as("admin"), "users/p1"), { status: "approved", areaId: "a1" }));
+    await assertSucceeds(deleteDoc(doc(as("admin"), "counts/A-1__1__1")));
+    await assertSucceeds(deleteDoc(doc(as("admin"), "users/b1")));
+  });
+});
+
+// `resets` audit log lives on feature/cloud-web-reset-count; these only run once the rules have it.
+const hasResets = readFileSync("firestore.rules", "utf8").includes("match /resets/");
+describe.skipIf(!hasResets)("resets audit log", () => {
+  beforeEach(async () => {
+    await seed();
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), "config/admins"), { uids: ["admin", "co"], owner: "admin" });
+    });
+  });
+  const fresh = (uid: string) => env.authenticatedContext(uid, { auth_time: Math.floor(Date.now() / 1000) }).firestore();
+  const stale = (uid: string) => env.authenticatedContext(uid, { auth_time: Math.floor(Date.now() / 1000) - 3600 }).firestore();
+  const entry = (by: string) => ({ by, at: serverTimestamp(), counts: 3 });
+
+  it("owner with a recent login can create; stale login, co-admin and workers cannot", async () => {
+    await assertSucceeds(setDoc(doc(fresh("admin"), "resets/r1"), entry("admin")));
+    await assertFails(setDoc(doc(stale("admin"), "resets/r2"), entry("admin")));
+    await assertFails(setDoc(doc(fresh("co"), "resets/r3"), entry("co")));
+    await assertFails(setDoc(doc(fresh("w1"), "resets/r4"), entry("w1")));
+    await assertFails(setDoc(doc(fresh("admin"), "resets/r5"), entry("co")));
+  });
+  it("log is immutable and readable by admins only", async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => { await setDoc(doc(ctx.firestore(), "resets/r1"), { by: "admin" }); });
+    await assertFails(updateDoc(doc(fresh("admin"), "resets/r1"), { by: "x" }));
+    await assertFails(deleteDoc(doc(fresh("admin"), "resets/r1")));
+    await assertSucceeds(getDoc(doc(as("co"), "resets/r1")));
+    await assertFails(getDoc(doc(as("w1"), "resets/r1")));
+  });
+});

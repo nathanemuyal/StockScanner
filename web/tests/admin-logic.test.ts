@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { computeStats, generateJoinToken, lastCounts, parsePrefixes, searchCounts, sortUsers } from "../src/admin/logic";
+import { computeStats, generateJoinToken, lastCounts, parsePrefixes, searchCounts, sortUsers, uncountedProducts } from "../src/admin/logic";
 import type { CountDoc, UserDoc } from "../src/types";
 
 const ts = (ms: number) => ({ toMillis: () => ms, toDate: () => new Date(ms) }) as never;
@@ -32,10 +32,26 @@ describe("stats", () => {
   const counts = [c({ quantity: 5 }), c({ quantity: 3, uid: "u2", userName: "רון", areaId: "a2" }), c({ quantity: 2, areaId: null })];
   it("groups by area and worker", () => {
     const s = computeStats(counts, [{ id: "a1", name: "מחסן" }]);
-    expect(s.total).toBe(10);
     expect(s.lines).toBe(3);
-    expect(s.byWorker.find((w) => w.key === "u1")).toMatchObject({ lines: 2, units: 7 });
+    expect(s.skus).toBe(1);
+    expect(s.byWorker.find((w) => w.key === "u1")).toMatchObject({ lines: 2, skus: 1 });
     expect(s.byArea.map((a) => a.label).sort()).toEqual(["אזור שנמחק", "מחסן", "ללא אזור"].sort());
+  });
+  it("counts distinct SKUs once per total, area and worker", () => {
+    const r = [
+      c({ sku: "1", location: "A-1" }), c({ sku: "1", location: "A-2" }), c({ sku: "1", barcode: "b2" }),
+      c({ sku: "2" }), c({ sku: "1", uid: "u2", userName: "רון", areaId: "a2" }),
+    ];
+    const s = computeStats(r, [{ id: "a1", name: "מחסן" }]);
+    expect(s.skus).toBe(2);
+    expect(s.byArea.find((a) => a.key === "a1")).toMatchObject({ lines: 4, skus: 2 });
+    expect(s.byArea.find((a) => a.key === "a2")).toMatchObject({ lines: 1, skus: 1 });
+    expect(s.byWorker.find((w) => w.key === "u1")).toMatchObject({ lines: 4, skus: 2 });
+    expect(s.byWorker.find((w) => w.key === "u2")).toMatchObject({ lines: 1, skus: 1 });
+  });
+  it("lists uncounted SKUs", () => {
+    const left = uncountedProducts([{ sku: "1" }, { sku: "2" }, { sku: "2" }, { sku: "3" }], [c({ sku: "1" })]);
+    expect(left.map((p) => p.sku)).toEqual(["2", "3"]);
   });
   it("lastCounts and search", () => {
     const r = [c({ sku: "x", updatedAt: ts(1) }), c({ sku: "y", updatedAt: ts(9) })];

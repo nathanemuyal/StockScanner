@@ -22,4 +22,11 @@
 .qr { display: flex; flex-direction: column; align-items: center; gap: 10px; }
 .qr img { width: min(80vw, 360px); height: auto; image-rendering: pixelated; }
 .linktxt { direction: ltr; word-break: break-all; text-align: center; font-size: 14px; }
+.dropzone { display: flex; align-items: center; justify-content: center; min-height: 96px; padding: 20px 16px; border: 2px dashed var(--border); border-radius: 12px; background: var(--surface); color: var(--muted); text-align: center; cursor: pointer; transition: background 0.15s, border-color 0.15s, color 0.15s; }
+.dropzone:focus-visible { outline: 3px solid var(--primary); outline-offset: 2px; }
+.dropzone.dragging { border-color: var(--primary); background: color-mix(in srgb, var(--primary) 10%, var(--surface)); color: var(--text); }
+.dropzone.disabled { opacity: 0.6; cursor: not-allowed; }
 @media print { .screen-header, .tabs, .noprint { display: none !important; } .admin-body { padding: 0; } }
+.linkbtn { background: none; border: 0; padding: 0; font: inherit; color: var(--primary); cursor: pointer; text-align: start; }
+.linkrow { width: 100%; min-height: 48px; padding: 8px 10px; font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: 10px; cursor: pointer; text-align: start; }
+.linkrow:hover { border-color: var(--primary); }
