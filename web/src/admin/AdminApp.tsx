@@ -7,7 +7,6 @@ import Button from "../ui/Button";
 import { Notice } from "../ui/Notice";
 import CatalogTab from "./CatalogTab";
 import WorkersTab from "./WorkersTab";
-import AreasTab from "./AreasTab";
 import JoinTab from "./JoinTab";
 import ProgressTab from "./ProgressTab";
 import LookupTab from "./LookupTab";
@@ -20,7 +19,6 @@ import "./admin.css";
 const TABS = [
   ["catalog", "קטלוג", CatalogTab],
   ["workers", "עובדים", WorkersTab],
-  ["areas", "אזורים", AreasTab],
   ["join", "QR הצטרפות", JoinTab],
   ["progress", "התקדמות", ProgressTab],
   ["lookup", "בדיקת מלאי", LookupTab],

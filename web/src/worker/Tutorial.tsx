@@ -1,0 +1,37 @@
+import { useState } from "react";
+import { Link } from "react-router-dom";
+import Screen from "../ui/Screen";
+import Button from "../ui/Button";
+import "./worker.css";
+
+const STEPS: { icon: string; title: string; text: string }[] = [
+  { icon: "📱", title: "הצטרפות", text: "סורקים את קוד ה-QR שקיבלתם מהמנהל, מזינים שם וטלפון וממתינים לאישור. המסך מתעדכן לבד כשהמנהל מאשר." },
+  { icon: "📍", title: "1. סורקים מיקום", text: "לוחצים על \"סרוק מיקום\" וסורקים את ה-QR שעל המדף. אפשר גם להקליד את המיקום ידנית. כל העובדים סופרים יחד, ללא חלוקה לאזורים." },
+  { icon: "🔍", title: "2. סורקים מוצר", text: "לוחצים על \"סרוק מוצר\" ומכוונים את המצלמה לברקוד. אפשר גם להקליד ברקוד, או לחפש לפי מקט או תיאור." },
+  { icon: "🔢", title: "3. מזינים כמות", text: "בוחרים אם סופרים יחידות או אריזות, מזינים כמות ושומרים. אחרי השמירה נפתחת המצלמה למוצר הבא." },
+  { icon: "✅", title: "4. מסיימים מיקום", text: "בסיום המדף לוחצים \"סיים מיקום\" וסורקים את המדף הבא. בתחתית המסך רואים את מה שנספר במיקום, ואפשר לערוך או למחוק ספירה שלכם." },
+  { icon: "⚠️", title: "ברקוד לא מוכר", text: "אם הברקוד לא בקטלוג, שולחים אותו למנהל עם כמות. אם הסריקה נראית שגויה, סורקים שוב ובודקים מול הספרות שעל המוצר." },
+  { icon: "📶", title: "אין קליטה?", text: "ממשיכים לספור כרגיל. הספירות נשמרות בטלפון ונשלחות לבד כשהחיבור חוזר." },
+];
+
+export default function Tutorial() {
+  const [i, setI] = useState(0);
+  const s = STEPS[i];
+  const last = i === STEPS.length - 1;
+  return (
+    <Screen title="איך סופרים?" actions={<Link to="/">דלג</Link>}>
+      <div className="card" style={{ textAlign: "center", display: "flex", flexDirection: "column", gap: 12 }}>
+        <div style={{ fontSize: 64 }}>{s.icon}</div>
+        <h2 style={{ margin: 0 }}>{s.title}</h2>
+        <p style={{ margin: 0, fontSize: 18, lineHeight: 1.5 }}>{s.text}</p>
+      </div>
+      <small className="muted" style={{ textAlign: "center" }}>{i + 1} / {STEPS.length}</small>
+      <div className="w-row">
+        <Button variant="secondary" disabled={i === 0} onClick={() => setI(i - 1)}>הקודם</Button>
+        {last
+          ? <Link to="/" style={{ flex: 1 }}><Button block>מתחילים לספור</Button></Link>
+          : <Button onClick={() => setI(i + 1)}>הבא</Button>}
+      </div>
+    </Screen>
+  );
+}
