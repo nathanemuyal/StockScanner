@@ -51,7 +51,7 @@ test.describe("admin setup", () => {
     await adminTab(admin.page, "QR הצטרפות");
     admin.page.once("dialog", (d) => d.accept());
     await admin.page.getByRole("button", { name: "צור קוד חדש" }).click();
-    await expect.poll(async () => (await getDocRest("config/settings"))?.joinToken).not.toBe(JOIN_TOKEN);
+    await expect.poll(async () => (await getDocRest("config/join"))?.token).not.toBe(JOIN_TOKEN);
 
     const w = await newUser(browser);
     await w.page.goto(`/join?t=${JOIN_TOKEN}`);

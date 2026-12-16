@@ -101,10 +101,11 @@ export async function seedBase(opts: { areaMode?: "assigned" | "self"; catalog?:
   await clearAll();
   const uid = await createAuthUser(ADMIN.email, ADMIN.password);
   await setDocRest("config/admins", { uids: [uid], owner: uid, members: { [uid]: { email: ADMIN.email, addedAt: "x" } } });
-  await setDocRest("config/settings", { joinToken: JOIN_TOKEN, areaMode: opts.areaMode ?? "assigned" });
+  await setDocRest("config/join", { token: JOIN_TOKEN });
+  await setDocRest("config/settings", { areaMode: opts.areaMode ?? "assigned" });
   if (opts.catalog !== false) {
     await seedCatalog();
-    await setDocRest("config/settings", { joinToken: JOIN_TOKEN, areaMode: opts.areaMode ?? "assigned", catalogVersion: 1, catalogChunks: 1, catalogFileName: "catalog.xlsx" });
+    await setDocRest("config/settings", { areaMode: opts.areaMode ?? "assigned", catalogVersion: 1, catalogChunks: 1, catalogFileName: "catalog.xlsx" });
   }
   for (const [i, name] of (opts.areas ?? []).entries()) {
     await setDocRest(`areas/area${i + 1}`, { name, locationPrefixes: [`${String.fromCharCode(65 + i)}-`], assignedUid: null });

@@ -25,6 +25,30 @@ service cloud.firestore {
         && myUser().status == "approved";
     }
 
+    // The join token lives in config/join (admin-read only), not in config/settings, which every signed-in
+    // user (anonymous included) can read. Falls back to the legacy settings.joinToken until migrated.
+    function joinToken() {
+      return exists(/databases/$(database)/documents/config/join)
+        ? get(/databases/$(database)/documents/config/join).data.token
+        : settings().get("joinToken", null);
+    }
+    function str(v, max) { return v is string && v.size() <= max; }
+    function num(v, max) { return v is number && v >= 0 && v <= max; }
+    // Shape/size checks for what a (non-admin) worker may write.
+    function validCount(d) {
+      return d.keys().hasOnly(["sku", "barcode", "description", "location", "areaId", "uid", "userName",
+          "quantityType", "packageContent", "packageCount", "looseUnits", "quantity", "createdAt", "updatedAt"])
+        && str(d.sku, 64) && str(d.barcode, 64) && str(d.description, 300) && str(d.location, 64) && str(d.userName, 100)
+        && d.quantityType in ["יחידות", "אריזות", "מעורב"]
+        && num(d.packageContent, 1000000) && num(d.packageCount, 1000000) && num(d.looseUnits, 1000000)
+        && num(d.quantity, 10000000);
+    }
+    function validUnknown(d) {
+      return d.keys().hasOnly(["barcode", "description", "quantity", "location", "areaId", "uid", "userName", "status", "createdAt"])
+        && str(d.barcode, 64) && str(d.description, 300) && str(d.location, 64) && str(d.userName, 100)
+        && d.quantity is number && d.quantity > 0 && d.quantity <= 10000000;
+    }
+
     match /config/settings {
       allow read: if signedIn();
       allow write: if isAdmin();
@@ -73,7 +97,11 @@ service cloud.firestore {
       allow create: if signedIn() && request.auth.uid == uid
         && request.resource.data.status == "pending"
         && request.resource.data.areaId == null
-        && request.resource.data.joinToken == settings().joinToken;
+        && request.resource.data.keys().hasOnly(["name", "phone", "status", "areaId", "joinToken", "createdAt", "lastSeen"])
+        && str(request.resource.data.name, 100) && request.resource.data.name.size() > 0
+        && str(request.resource.data.phone, 20)
+        && joinToken() != null
+        && request.resource.data.joinToken == joinToken();
       allow update: if isAdmin()
         || (signedIn() && request.auth.uid == uid
             && (
@@ -89,7 +117,8 @@ service cloud.firestore {
       allow create: if isAdmin()
         || (isApproved()
             && request.resource.data.uid == request.auth.uid
-            && request.resource.data.status == "open");
+            && request.resource.data.status == "open"
+            && validUnknown(request.resource.data));
       allow read: if isAdmin() || (isApproved() && resource.data.uid == request.auth.uid);
       allow update, delete: if isAdmin();
     }
@@ -117,7 +146,8 @@ service cloud.firestore {
       allow create, update: if isAdmin()
         || (isApproved()
             && request.resource.data.uid == request.auth.uid
-            && request.resource.data.areaId == myUser().areaId);
+            && request.resource.data.areaId == myUser().areaId
+            && validCount(request.resource.data));
       allow delete: if isAdmin() || (isApproved() && resource.data.uid == request.auth.uid);
     }
   }
