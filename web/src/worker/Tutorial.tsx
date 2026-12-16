@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import Screen from "../ui/Screen";
+import { StepArt } from "./TutorialArt";
 import Button from "../ui/Button";
 import "./worker.css";
 
@@ -21,11 +22,11 @@ export default function Tutorial() {
   return (
     <Screen title="איך סופרים?" actions={<Link to="/">דלג</Link>}>
       <div className="card" style={{ textAlign: "center", display: "flex", flexDirection: "column", gap: 12 }}>
-        <div style={{ fontSize: 64 }}>{s.icon}</div>
+        <div style={{ display: "flex", justifyContent: "center" }}><StepArt step={i} /></div>
         <h2 style={{ margin: 0 }}>{s.title}</h2>
         <p style={{ margin: 0, fontSize: 18, lineHeight: 1.5 }}>{s.text}</p>
       </div>
-      <small className="muted" style={{ textAlign: "center" }}>{i + 1} / {STEPS.length}</small>
+      <small className="muted" dir="ltr" style={{ textAlign: "center" }}>{i + 1} / {STEPS.length}</small>
       <div className="w-row">
         <Button variant="secondary" disabled={i === 0} onClick={() => setI(i - 1)}>הקודם</Button>
         {last
