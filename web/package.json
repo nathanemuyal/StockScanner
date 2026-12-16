@@ -15,7 +15,7 @@
     "bench:scan": "vitest run --config vitest.bench.config.ts"
   },
   "dependencies": {
-    "firebase": "^10.14.1",
+    "firebase": "^13.5.1",
     "qrcode": "^1.5.4",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
