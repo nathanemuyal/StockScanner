@@ -5,6 +5,7 @@ import type { Area, CountDoc, Product, UnknownItem, UserDoc } from "../types";
 import { defineBarcode, loadCatalog, type Catalog } from "../lib/catalog";
 import { findCatalogCode, nearCatalogCodes } from "../lib/codeMatch";
 import { locationInArea } from "../lib/areas";
+import { Link } from "react-router-dom";
 import Screen from "../ui/Screen";
 import Button from "../ui/Button";
 import { Notice, Toast } from "../ui/Notice";
@@ -174,7 +175,7 @@ export default function Counting({ me, area, onRelease, canDefine }: Props) {
     setMode("qty");
   };
 
-  const header = onRelease && <Button variant="secondary" onClick={onRelease}>שחרר אזור</Button>;
+  const header = <>{onRelease && <Button variant="secondary" onClick={onRelease}>שחרר אזור</Button>}<Link to="/tutorial">הדרכה</Link></>;
 
   if (loadErr) return <Screen title="ספירה"><Notice kind="error">טעינת הקטלוג נכשלה. בדוק חיבור ורענן.</Notice></Screen>;
   if (!catalog) return <Screen title="ספירה"><p>טוען קטלוג...</p></Screen>;
@@ -182,7 +183,7 @@ export default function Counting({ me, area, onRelease, canDefine }: Props) {
 
   return (
     <Screen title={area ? `אזור: ${area.name}` : "ספירה"} actions={header}>
-      <small className="muted">שלום {me.name} · נספרו באזור: {areaTotal}</small>
+      <small className="muted">שלום {me.name} · נספרו מקטים: {areaTotal}</small>
 
       {pendingLoc && (
         <Notice kind="warning">
