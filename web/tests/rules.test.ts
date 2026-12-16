@@ -22,7 +22,8 @@ async function seed(areaMode: "assigned" | "self" = "assigned") {
   await env.withSecurityRulesDisabled(async (ctx) => {
     const db = ctx.firestore();
     await setDoc(doc(db, "config/admins"), { uids: ["admin"] });
-    await setDoc(doc(db, "config/settings"), { joinToken: TOKEN, areaMode, catalogVersion: 1, catalogChunks: 1 });
+    await setDoc(doc(db, "config/join"), { token: TOKEN });
+    await setDoc(doc(db, "config/settings"), { areaMode, catalogVersion: 1, catalogChunks: 1 });
     await setDoc(doc(db, "areas/a1"), { name: "A", locationPrefixes: ["A"], assignedUid: null });
     await setDoc(doc(db, "areas/a2"), { name: "B", locationPrefixes: ["B"], assignedUid: "other" });
     await setDoc(doc(db, "users/w1"), { name: "w", phone: "1", status: "approved", areaId: "a1", joinToken: TOKEN });
@@ -353,5 +354,57 @@ describe.skipIf(!hasResets)("resets audit log", () => {
     await assertFails(deleteDoc(doc(fresh("admin"), "resets/r1")));
     await assertSucceeds(getDoc(doc(as("co"), "resets/r1")));
     await assertFails(getDoc(doc(as("w1"), "resets/r1")));
+  });
+});
+
+describe("security hardening", () => {
+  beforeEach(() => seed());
+  it("join token is not readable by workers or anonymous users, only admins", async () => {
+    await assertFails(getDoc(doc(as("w1"), "config/join")));
+    await assertFails(getDoc(doc(as("anon"), "config/join")));
+    await assertSucceeds(getDoc(doc(as("admin"), "config/join")));
+    await assertFails(setDoc(doc(as("w1"), "config/join"), { token: "x" }));
+  });
+  it("legacy settings.joinToken still works until migrated", async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await deleteDoc(doc(db, "config/join"));
+      await setDoc(doc(db, "config/settings"), { joinToken: TOKEN, areaMode: "assigned" });
+    });
+    const u = { name: "n", phone: "1", status: "pending", areaId: null, joinToken: TOKEN, createdAt: serverTimestamp() };
+    await assertSucceeds(setDoc(doc(as("new1"), "users/new1"), u));
+    await assertFails(setDoc(doc(as("new2"), "users/new2"), { ...u, joinToken: "bad" }));
+  });
+  it("no token configured at all: nobody can join", async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await deleteDoc(doc(db, "config/join"));
+      await setDoc(doc(db, "config/settings"), { areaMode: "assigned" });
+    });
+    await assertFails(setDoc(doc(as("new1"), "users/new1"),
+      { name: "n", phone: "1", status: "pending", areaId: null, joinToken: "", createdAt: serverTimestamp() }));
+  });
+  it("join document rejects extra fields and oversized values", async () => {
+    const u = { name: "n", phone: "1", status: "pending", areaId: null, joinToken: TOKEN, createdAt: serverTimestamp() };
+    await assertFails(setDoc(doc(as("new1"), "users/new1"), { ...u, isAdmin: true }));
+    await assertFails(setDoc(doc(as("new2"), "users/new2"), { ...u, name: "x".repeat(101) }));
+    await assertFails(setDoc(doc(as("new3"), "users/new3"), { ...u, name: "" }));
+  });
+  it("worker count must have valid types, ranges and no extra fields", async () => {
+    const ok = countData("w1", "a1");
+    await assertFails(setDoc(doc(as("w1"), "counts/V__1"), { ...ok, quantity: -1 }));
+    await assertFails(setDoc(doc(as("w1"), "counts/V__2"), { ...ok, quantity: "5" }));
+    await assertFails(setDoc(doc(as("w1"), "counts/V__3"), { ...ok, quantity: 1e12 }));
+    await assertFails(setDoc(doc(as("w1"), "counts/V__4"), { ...ok, quantityType: "other" }));
+    await assertFails(setDoc(doc(as("w1"), "counts/V__5"), { ...ok, description: "x".repeat(301) }));
+    await assertFails(setDoc(doc(as("w1"), "counts/V__6"), { ...ok, extra: "x" }));
+    await assertSucceeds(setDoc(doc(as("w1"), "counts/V__7"), ok));
+  });
+  it("worker unknown item must be well-formed", async () => {
+    const ok = { barcode: "123", description: "d", quantity: 2, location: "A-1", areaId: "a1", uid: "w1", userName: "w", status: "open", createdAt: serverTimestamp() };
+    await assertFails(setDoc(doc(as("w1"), "unknownItems/u1"), { ...ok, quantity: 0 }));
+    await assertFails(setDoc(doc(as("w1"), "unknownItems/u2"), { ...ok, barcode: "9".repeat(65) }));
+    await assertFails(setDoc(doc(as("w1"), "unknownItems/u3"), { ...ok, note: "x" }));
+    await assertSucceeds(setDoc(doc(as("w1"), "unknownItems/u4"), ok));
   });
 });

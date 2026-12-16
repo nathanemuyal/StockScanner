@@ -30,7 +30,8 @@ export type AreaMode = "assigned" | "self";
 export interface AdminsConfig { uids: string[] }
 
 export interface SettingsConfig {
-  joinToken: string;
+  /** legacy: the token moved to config/join */
+  joinToken?: string;
   areaMode: AreaMode;
   catalogVersion: number;
   catalogChunks: number;
