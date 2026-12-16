@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Link } from "react-router-dom";
+import { useNavigate } from "react-router-dom";
 import Screen from "../ui/Screen";
 import { StepArt } from "./TutorialArt";
 import Button from "../ui/Button";
@@ -17,10 +17,12 @@ const STEPS: { icon: string; title: string; text: string }[] = [
 
 export default function Tutorial() {
   const [i, setI] = useState(0);
+  const nav = useNavigate();
+  const exit = () => (window.history.length > 1 ? nav(-1) : nav("/")); // back to where the user came from
   const s = STEPS[i];
   const last = i === STEPS.length - 1;
   return (
-    <Screen title="איך סופרים?" actions={<Link to="/">דלג</Link>}>
+    <Screen title="איך סופרים?" actions={<Button variant="secondary" onClick={exit}>{last ? "סגור" : "דלג"}</Button>}>
       <div className="card" style={{ textAlign: "center", display: "flex", flexDirection: "column", gap: 12 }}>
         <div style={{ display: "flex", justifyContent: "center" }}><StepArt step={i} /></div>
         <h2 style={{ margin: 0 }}>{s.title}</h2>
@@ -30,7 +32,7 @@ export default function Tutorial() {
       <div className="w-row">
         <Button variant="secondary" disabled={i === 0} onClick={() => setI(i - 1)}>הקודם</Button>
         {last
-          ? <Link to="/" style={{ flex: 1 }}><Button block>מתחילים לספור</Button></Link>
+          ? <Button onClick={exit}>מתחילים לספור</Button>
           : <Button onClick={() => setI(i + 1)}>הבא</Button>}
       </div>
     </Screen>

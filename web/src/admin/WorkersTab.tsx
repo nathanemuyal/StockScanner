@@ -38,7 +38,7 @@ export default function WorkersTab() {
   return (
     <>
       {err && <Notice kind="error">{err}</Notice>}
-      {!list.length && <p className="muted">אין עובדים עדיין. הצג את קוד ההצטרפות בלשונית "QR הצטרפות".</p>}
+      {!list.length && <div className="empty">אין עובדים עדיין.<br />הציגו את קוד ההצטרפות בלשונית "QR הצטרפות".</div>}
       {list.map((u) => (
         <div className="card" key={u.uid} style={{ display: "flex", flexDirection: "column", gap: 10 }}>
           <div className="row spread">

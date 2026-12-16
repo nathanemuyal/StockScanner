@@ -1,8 +1,9 @@
 import { useEffect, useState, type FormEvent } from "react";
+import { useNavigate } from "react-router-dom";
 import { onAuthStateChanged, signInWithEmailAndPassword, signOut, type User } from "firebase/auth";
 import { doc, getDocFromServer } from "firebase/firestore";
 import { auth, db } from "../firebase";
-import Screen from "../ui/Screen";
+import Screen, { Loading } from "../ui/Screen";
 import Button from "../ui/Button";
 import { Notice } from "../ui/Notice";
 import CatalogTab from "./CatalogTab";
@@ -16,17 +17,20 @@ import UnknownTab, { UnknownBadge } from "./UnknownTab";
 import AdminsTab from "./AdminsTab";
 import "./admin.css";
 
+/** [key, icon, label, component]. MAIN ones sit on the phone's bottom bar, the rest under "more". */
 const TABS = [
-  ["catalog", "קטלוג", CatalogTab],
-  ["workers", "עובדים", WorkersTab],
-  ["join", "QR הצטרפות", JoinTab],
-  ["progress", "התקדמות", ProgressTab],
-  ["lookup", "בדיקת מלאי", LookupTab],
-  ["count", "ספירה", CountTab],
-  ["unknown", "לא מוכרים", UnknownTab],
-  ["export", "ייצוא", ExportTab],
-  ["admins", "מנהלים", AdminsTab],
+  ["catalog", "📦", "קטלוג", CatalogTab],
+  ["workers", "👷", "עובדים", WorkersTab],
+  ["join", "📱", "QR הצטרפות", JoinTab],
+  ["progress", "📊", "התקדמות", ProgressTab],
+  ["lookup", "🔎", "בדיקת מלאי", LookupTab],
+  ["count", "✅", "ספירה", CountTab],
+  ["unknown", "❓", "לא מוכרים", UnknownTab],
+  ["export", "⬇️", "ייצוא", ExportTab],
+  ["admins", "🔑", "מנהלים", AdminsTab],
 ] as const;
+
+const MAIN = ["workers", "progress", "count", "unknown"] as const;
 
 type Gate = "loading" | "out" | "admin";
 
@@ -34,6 +38,11 @@ export default function AdminApp() {
   const [gate, setGate] = useState<Gate>("loading");
   const [msg, setMsg] = useState("");
   const [tab, setTab] = useState<(typeof TABS)[number][0]>("workers");
+  const nav = useNavigate();
+  const [pinned, setPinned] = useState(false); // side menu held open (desktop)
+  const [more, setMore] = useState(false); // bottom "more" sheet (phone)
+  const isMain = (MAIN as readonly string[]).includes(tab);
+  const go = (k: (typeof TABS)[number][0]) => { setTab(k); setMore(false); setPinned(false); window.scrollTo({ top: 0 }); };
 
   useEffect(() => onAuthStateChanged(auth, async (u: User | null) => {
     if (!u || u.isAnonymous) return setGate("out");
@@ -58,19 +67,59 @@ export default function AdminApp() {
     setGate("out");
   }), []);
 
-  if (gate === "loading") return <Screen title="ניהול">טוען…</Screen>;
+  if (gate === "loading") return <Screen title="ניהול"><Loading /></Screen>;
   if (gate === "out") return <Login msg={msg} setMsg={setMsg} />;
 
-  const Active = TABS.find((t) => t[0] === tab)![2];
+  const Active = TABS.find((t) => t[0] === tab)![3];
   return (
     <div className="admin">
       <Screen title="ניהול ספירה" actions={<Button variant="secondary" onClick={() => signOut(auth)}>התנתק</Button>} />
-      <div className="tabs" role="tablist">
-        {TABS.map(([k, label]) => (
-          <button key={k} role="tab" aria-selected={tab === k} className="tab" onClick={() => setTab(k)}>{label}{k === "unknown" && <UnknownBadge />}</button>
-        ))}
-      </div>
+
+      {/* desktop: slim icon rail on the side that expands on hover or with the ☰ button */}
+      <nav className={`rail noprint${pinned ? " open" : ""}`} aria-label="תפריט ניהול">
+        <button type="button" className="rail-toggle" aria-label="פתח/סגור תפריט" aria-expanded={pinned} onClick={() => setPinned(!pinned)}>☰</button>
+        <div role="tablist" aria-orientation="vertical" className="rail-list">
+          {TABS.map(([k, icon, label]) => (
+            <button key={k} type="button" role="tab" aria-selected={tab === k} className="rail-item" title={label} onClick={() => go(k)}>
+              <span className="nav-icon" aria-hidden="true">{icon}</span>
+              <span className="rail-label">{label}{k === "unknown" && <UnknownBadge />}</span>
+            </button>
+          ))}
+          <button type="button" className="rail-item" title="הדרכה" onClick={() => nav("/tutorial")}>
+            <span className="nav-icon" aria-hidden="true">💡</span><span className="rail-label">הדרכה</span>
+          </button>
+        </div>
+      </nav>
+
       <div className="admin-body"><Active /></div>
+
+      {/* phone: fixed bottom bar with the main options, the rest under "more" */}
+      <nav className="bottombar noprint" aria-label="ניווט ראשי">
+        {TABS.filter((t) => (MAIN as readonly string[]).includes(t[0])).map(([k, icon, label]) => (
+          <button key={k} type="button" aria-current={tab === k ? "page" : undefined} className="bb-item" onClick={() => go(k)}>
+            <span className="nav-icon" aria-hidden="true">{icon}</span>
+            <span>{label}{k === "unknown" && <UnknownBadge />}</span>
+          </button>
+        ))}
+        <button type="button" aria-current={more || !isMain ? "page" : undefined} className="bb-item" aria-expanded={more} onClick={() => setMore(!more)}>
+          <span className="nav-icon" aria-hidden="true">☰</span><span>עוד</span>
+        </button>
+      </nav>
+      {more && (
+        <>
+          <div className="sheet-backdrop noprint" onClick={() => setMore(false)} />
+          <div className="sheet noprint" role="menu">
+            {TABS.filter((t) => !(MAIN as readonly string[]).includes(t[0])).map(([k, icon, label]) => (
+              <button key={k} type="button" role="menuitem" aria-current={tab === k ? "page" : undefined} className="sheet-item" onClick={() => go(k)}>
+                <span className="nav-icon" aria-hidden="true">{icon}</span>{label}
+              </button>
+            ))}
+            <button type="button" role="menuitem" className="sheet-item" onClick={() => nav("/tutorial")}>
+              <span className="nav-icon" aria-hidden="true">💡</span>הדרכה
+            </button>
+          </div>
+        </>
+      )}
     </div>
   );
 }
@@ -88,6 +137,7 @@ function Login({ msg, setMsg }: { msg: string; setMsg: (s: string) => void }) {
   }
   return (
     <Screen title="כניסת מנהל">
+      <p className="muted" style={{ textAlign: "center", margin: "12px 0 0" }}>התחבר עם חשבון המנהל כדי לנהל את הספירה</p>
       <form className="card" onSubmit={submit} style={{ display: "flex", flexDirection: "column", gap: 12 }}>
         <label>אימייל<input type="email" dir="ltr" autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} required /></label>
         <label>סיסמה<input type="password" dir="ltr" autoComplete="current-password" value={pw} onChange={(e) => setPw(e.target.value)} required /></label>

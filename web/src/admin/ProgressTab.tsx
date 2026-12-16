@@ -32,7 +32,8 @@ export default function ProgressTab() {
       {err && <Notice kind="error">{err}</Notice>}
       <div className="stats">
         <div className="card stat"><b>{stats.skus}{catalog ? ` / ${total}` : ""}</b>
-          מקטים שנספרו: {stats.skus} מתוך {catalog ? total : "..."}{catalog && total ? ` (${Math.round((stats.skus / total) * 100)}%)` : ""}</div>
+          מקטים שנספרו: {stats.skus} מתוך {catalog ? total : "..."}{catalog && total ? ` (${Math.round((stats.skus / total) * 100)}%)` : ""}
+          {catalog && total > 0 && <div className="progress" role="progressbar" aria-valuenow={Math.round((stats.skus / total) * 100)} aria-valuemin={0} aria-valuemax={100}><span style={{ width: `${Math.min(100, (stats.skus / total) * 100)}%` }} /></div>}</div>
       </div>
       <div className="card"><h3>לפי אזור</h3>
         <Table head={["אזור", "מקטים", "שורות"]} rows={stats.byArea.map((a) => [a.label, a.skus, a.lines])} /></div>
@@ -58,7 +59,7 @@ export default function ProgressTab() {
             <Button className="sm" variant="danger" onClick={() => del(c)}>מחק</Button>
           </div>
         ))}
-        {!rows.length && <p className="muted">אין ספירות.</p>}
+        {!rows.length && <div className="empty">אין ספירות עדיין.</div>}
       </div>
     </>
   );
