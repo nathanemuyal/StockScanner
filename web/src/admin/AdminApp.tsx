@@ -77,7 +77,7 @@ export default function AdminApp() {
 
       {/* desktop: slim icon rail on the side that expands on hover or with the ☰ button */}
       <nav className={`rail noprint${pinned ? " open" : ""}`} aria-label="תפריט ניהול">
-        <button type="button" className="rail-toggle" aria-label="פתח/סגור תפריט" aria-expanded={pinned} onClick={() => setPinned(!pinned)}>☰</button>
+        <button type="button" className="rail-toggle" aria-label="הצג תפריט" aria-expanded={pinned} onClick={() => setPinned(!pinned)}>☰</button>
         <div role="tablist" aria-orientation="vertical" className="rail-list">
           {TABS.map(([k, icon, label]) => (
             <button key={k} type="button" role="tab" aria-selected={tab === k} className="rail-item" title={label} onClick={() => go(k)}>
