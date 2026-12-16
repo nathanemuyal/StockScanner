@@ -7,6 +7,11 @@ interface Props {
   children?: ReactNode;
 }
 
+/** Spinner + text, used while data loads. */
+export function Loading({ children = "טוען…" }: { children?: ReactNode }) {
+  return <div className="loading" role="status"><span className="spinner" aria-hidden="true" />{children}</div>;
+}
+
 export default function Screen({ title, actions, children }: Props) {
   return (
     <div className="screen">
@@ -14,7 +19,7 @@ export default function Screen({ title, actions, children }: Props) {
         <h1>{title}</h1>
         {actions && <div className="screen-actions">{actions}</div>}
       </header>
-      <main className="screen-body">{children}</main>
+      {children !== undefined && <main className="screen-body">{children}</main>}
     </div>
   );
 }

@@ -4,7 +4,7 @@ import { onAuthStateChanged, type User } from "firebase/auth";
 import { doc, onSnapshot, serverTimestamp, updateDoc } from "firebase/firestore";
 import { auth, db } from "../firebase";
 import type { UserDoc } from "../types";
-import Screen from "../ui/Screen";
+import Screen, { Loading } from "../ui/Screen";
 import { Notice } from "../ui/Notice";
 import Counting from "./Counting";
 import PendingWrites from "./PendingWrites";
@@ -46,7 +46,7 @@ export default function WorkerHome() {
   const banner = !online && <div className="w-offline">אין חיבור - עובד במצב לא מקוון</div>;
   const wrap = (body: React.ReactNode) => <Screen title="ספירת מלאי">{banner}{body}</Screen>;
 
-  if (user === undefined || me === undefined) return wrap(<p>טוען...</p>);
+  if (user === undefined || me === undefined) return wrap(<Loading />);
   if (!user || !me) return wrap(<Notice kind="info">יש לסרוק את קוד ה-QR שקיבלת מהמנהל כדי להצטרף. <Link to="/join">להצטרפות</Link></Notice>);
   if (me.status === "pending") return wrap(<Notice kind="info">שלום {me.name}, ממתין לאישור המנהל... המסך יתעדכן אוטומטית.</Notice>);
   if (me.status === "blocked") return wrap(<Notice kind="error">הגישה שלך נחסמה. פנה למנהל.</Notice>);

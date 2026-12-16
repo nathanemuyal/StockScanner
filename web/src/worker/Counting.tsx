@@ -6,7 +6,7 @@ import { defineBarcode, loadCatalog, type Catalog } from "../lib/catalog";
 import { findCatalogCode, nearCatalogCodes } from "../lib/codeMatch";
 import { locationInArea } from "../lib/areas";
 import { Link } from "react-router-dom";
-import Screen from "../ui/Screen";
+import Screen, { Loading } from "../ui/Screen";
 import Button from "../ui/Button";
 import { Notice, Toast } from "../ui/Notice";
 import Scanner from "./Scanner";
@@ -74,6 +74,22 @@ export default function Counting({ me, area, onRelease, canDefine }: Props) {
     return onSnapshot(query(collection(db, "unknownItems"), where("uid", "==", me.uid), where("status", "==", "open")),
       (s) => setOpenUnknown(s.docs.map((d) => d.data() as UnknownItem)), () => undefined);
   }, [me.uid]);
+  // every location this worker has counted in, newest first: tap one to continue there
+  const [myCounts, setMyCounts] = useState<CountDoc[]>([]);
+  useEffect(() => {
+    return onSnapshot(query(collection(db, "counts"), where("uid", "==", me.uid)),
+      (s) => setMyCounts(s.docs.map((d) => d.data() as CountDoc)), () => undefined);
+  }, [me.uid]);
+  const myLocations = useMemo(() => {
+    const m = new Map<string, { location: string; skus: Set<string>; last: number }>();
+    for (const c of myCounts) {
+      const e = m.get(c.location) ?? { location: c.location, skus: new Set<string>(), last: 0 };
+      e.skus.add(c.sku);
+      e.last = Math.max(e.last, c.updatedAt?.toMillis() ?? Date.now());
+      m.set(c.location, e);
+    }
+    return [...m.values()].sort((a, b) => b.last - a.last);
+  }, [myCounts]);
   const pendingHere = useMemo(() => openUnknown.filter((u) => u.location === location).length, [openUnknown, location]);
 
   const sendUnknown = (barcode: string, description: string, quantity: number) => {
@@ -178,12 +194,12 @@ export default function Counting({ me, area, onRelease, canDefine }: Props) {
   const header = <>{onRelease && <Button variant="secondary" onClick={onRelease}>שחרר אזור</Button>}<Link to="/tutorial">הדרכה</Link></>;
 
   if (loadErr) return <Screen title="ספירה"><Notice kind="error">טעינת הקטלוג נכשלה. בדוק חיבור ורענן.</Notice></Screen>;
-  if (!catalog) return <Screen title="ספירה"><p>טוען קטלוג...</p></Screen>;
+  if (!catalog) return <Screen title="ספירה"><Loading>טוען קטלוג…</Loading></Screen>;
   if (catalog.list.length === 0) return <Screen title="ספירה"><Notice kind="warning">הקטלוג ריק. המנהל צריך להעלות קובץ Excel.</Notice></Screen>;
 
   return (
     <Screen title={area ? `אזור: ${area.name}` : "ספירה"} actions={header}>
-      <small className="muted">שלום {me.name} · נספרו מקטים: {areaTotal}</small>
+      <div className="card w-item"><span>👋 שלום <b>{me.name}</b></span><span className="badge approved">נספרו {areaTotal}</span></div>
 
       {pendingLoc && (
         <Notice kind="warning">
@@ -224,11 +240,29 @@ export default function Counting({ me, area, onRelease, canDefine }: Props) {
         <>
           <Button block onClick={() => { setNotFound(null); setMode("scanLoc"); }}>סרוק מיקום</Button>
           <ManualEntry label="או הקלד מיקום" onSubmit={onLocation} />
+          <h3 style={{ margin: "6px 0 0" }}>המיקומים שלי ({myLocations.length})</h3>
+          {myLocations.length === 0
+            ? <div className="empty">עוד לא ספרתם באף מיקום.<br />סרקו מיקום כדי להתחיל.</div>
+            : (
+              <ul className="w-list">
+                {myLocations.map((l) => (
+                  <li key={l.location}>
+                    <button type="button" className="linkrow w-item" onClick={() => onLocation(l.location)}>
+                      <span><b className="w-loc-name">{l.location}</b><br /><small className="muted">{l.skus.size === 1 ? "מקט אחד" : `${l.skus.size} מקטים`} · {new Date(l.last).toLocaleString("he-IL", { day: "numeric", month: "numeric", hour: "2-digit", minute: "2-digit" })}</small></span>
+                      <span aria-hidden="true">›</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
         </>
       ) : (
         <>
-          <div className="card w-item"><div><small className="muted">מיקום פעיל</small><div className="w-big">{location}</div></div>
-            <Button variant="secondary" onClick={() => { setLocation(null); setNotFound(null); }}>סיים מיקום</Button></div>
+          <div className="card w-location"><small className="muted">מיקום פעיל</small><div className="w-big">{location}</div>
+            <div className="w-row" style={{ width: "100%" }}>
+              <Button variant="secondary" onClick={() => { setLocation(null); setNotFound(null); }}>סיים מיקום</Button>
+              <Button onClick={() => { setLocation(null); setNotFound(null); setSuspect(null); setMode("scanLoc"); }}>מיקום הבא ›</Button>
+            </div></div>
           <Button block onClick={() => { setNotFound(null); setSuspect(null); setMode("scanProd"); }}>סרוק מוצר</Button>
           <ManualEntry label="או הקלד ברקוד" onSubmit={onBarcode} />
           <label>חיפוש לפי מקט / תיאור
@@ -241,6 +275,7 @@ export default function Counting({ me, area, onRelease, canDefine }: Props) {
           </ul>
           {pendingHere > 0 && <Notice kind="warning">ממתינים למנהל ({pendingHere})</Notice>}
           <h3 style={{ margin: 0 }}>נספרו במיקום ({counts.length})</h3>
+          {counts.length === 0 && <div className="empty">עוד לא נספרו מוצרים במיקום הזה.<br />סרקו מוצר כדי להתחיל.</div>}
           <ul className="w-list">
             {counts.map((c) => (
               <li key={c.id} className="card w-item">

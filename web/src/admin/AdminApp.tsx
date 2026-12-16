@@ -2,7 +2,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { onAuthStateChanged, signInWithEmailAndPassword, signOut, type User } from "firebase/auth";
 import { doc, getDocFromServer } from "firebase/firestore";
 import { auth, db } from "../firebase";
-import Screen from "../ui/Screen";
+import Screen, { Loading } from "../ui/Screen";
 import Button from "../ui/Button";
 import { Notice } from "../ui/Notice";
 import CatalogTab from "./CatalogTab";
@@ -17,15 +17,15 @@ import AdminsTab from "./AdminsTab";
 import "./admin.css";
 
 const TABS = [
-  ["catalog", "קטלוג", CatalogTab],
-  ["workers", "עובדים", WorkersTab],
-  ["join", "QR הצטרפות", JoinTab],
-  ["progress", "התקדמות", ProgressTab],
-  ["lookup", "בדיקת מלאי", LookupTab],
-  ["count", "ספירה", CountTab],
-  ["unknown", "לא מוכרים", UnknownTab],
-  ["export", "ייצוא", ExportTab],
-  ["admins", "מנהלים", AdminsTab],
+  ["catalog", "📦 קטלוג", CatalogTab],
+  ["workers", "👷 עובדים", WorkersTab],
+  ["join", "📱 QR הצטרפות", JoinTab],
+  ["progress", "📊 התקדמות", ProgressTab],
+  ["lookup", "🔎 בדיקת מלאי", LookupTab],
+  ["count", "✅ ספירה", CountTab],
+  ["unknown", "❓ לא מוכרים", UnknownTab],
+  ["export", "⬇️ ייצוא", ExportTab],
+  ["admins", "🔑 מנהלים", AdminsTab],
 ] as const;
 
 type Gate = "loading" | "out" | "admin";
@@ -58,7 +58,7 @@ export default function AdminApp() {
     setGate("out");
   }), []);
 
-  if (gate === "loading") return <Screen title="ניהול">טוען…</Screen>;
+  if (gate === "loading") return <Screen title="ניהול"><Loading /></Screen>;
   if (gate === "out") return <Login msg={msg} setMsg={setMsg} />;
 
   const Active = TABS.find((t) => t[0] === tab)![2];
@@ -88,6 +88,7 @@ function Login({ msg, setMsg }: { msg: string; setMsg: (s: string) => void }) {
   }
   return (
     <Screen title="כניסת מנהל">
+      <p className="muted" style={{ textAlign: "center", margin: "12px 0 0" }}>התחבר עם חשבון המנהל כדי לנהל את הספירה</p>
       <form className="card" onSubmit={submit} style={{ display: "flex", flexDirection: "column", gap: 12 }}>
         <label>אימייל<input type="email" dir="ltr" autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} required /></label>
         <label>סיסמה<input type="password" dir="ltr" autoComplete="current-password" value={pw} onChange={(e) => setPw(e.target.value)} required /></label>
