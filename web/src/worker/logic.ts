@@ -32,3 +32,11 @@ export function parseQty(s: string): number | null {
   if (!/^\d+$/.test(s.trim())) return null;
   return Number(s.trim());
 }
+
+/** The join token inside a scanned join QR (`.../join?t=TOKEN`); null when the code is not a join QR. */
+export function joinTokenFromQr(value: string): string | null {
+  try {
+    const t = new URL(value.trim()).searchParams.get("t")?.trim();
+    return t || null;
+  } catch { return null; }
+}
