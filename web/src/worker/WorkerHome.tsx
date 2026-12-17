@@ -7,6 +7,7 @@ import type { UserDoc } from "../types";
 import Screen, { Loading } from "../ui/Screen";
 import { Notice } from "../ui/Notice";
 import InstallPrompt from "../ui/InstallPrompt";
+import JoinScan from "./JoinScan";
 import Counting from "./Counting";
 import PendingWrites from "./PendingWrites";
 import "./worker.css";
@@ -48,7 +49,10 @@ export default function WorkerHome() {
   const wrap = (body: React.ReactNode) => <Screen title="ספירת מלאי">{banner}<InstallPrompt />{body}</Screen>;
 
   if (user === undefined || me === undefined) return wrap(<Loading />);
-  if (!user || !me) return wrap(<Notice kind="info">יש לסרוק את קוד ה-QR שקיבלת מהמנהל כדי להצטרף. <Link to="/join">להצטרפות</Link></Notice>);
+  if (!user || !me) return wrap(<>
+    <Notice kind="info">יש לסרוק את קוד ה-QR שקיבלת מהמנהל כדי להצטרף. <Link to="/join">להצטרפות</Link></Notice>
+    <JoinScan />
+  </>);
   if (me.status === "pending") return wrap(<Notice kind="info">שלום {me.name}, ממתין לאישור המנהל... המסך יתעדכן אוטומטית.</Notice>);
   if (me.status === "blocked") return wrap(<Notice kind="error">הגישה שלך נחסמה. פנה למנהל.</Notice>);
 
