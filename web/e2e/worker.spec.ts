@@ -5,22 +5,6 @@ import {
 } from "./helpers";
 
 test.describe("worker join and approval", () => {
-  test("assigned mode: join, pending, admin approves + assigns area, worker sees counting screen", async ({ browser }) => {
-    await seedBase({ areas: ["מחסן א", "מחסן ב"] });
-    const admin = await newUser(browser), w = await newUser(browser);
-    await adminLogin(admin.page);
-    await workerJoin(w.page, "דני");
-
-    await approveWorker(admin.page, "דני");
-    // approved but no area yet
-    await expect(w.page.getByText("ממתין לשיוך אזור מהמנהל")).toBeVisible();
-    await admin.page.getByLabel("אזור").selectOption({ label: "מחסן א" });
-    await expect(w.page.getByText("אזור: מחסן א")).toBeVisible();
-    await expect(w.page.getByText("שלום דני")).toBeVisible();
-    await expect(w.page.getByRole("button", { name: "סרוק מיקום" })).toBeVisible();
-    await admin.ctx.close(); await w.ctx.close();
-  });
-
   test("invalid join input is rejected client side; missing token shows an error", async ({ browser }) => {
     await seedBase();
     const { ctx, page } = await newUser(browser);
@@ -36,25 +20,8 @@ test.describe("worker join and approval", () => {
     await ctx.close();
   });
 
-  test("self mode: worker picks an area, it is taken for others, can be released", async ({ browser }) => {
-    await seedBase({ areaMode: "self", areas: ["מחסן א", "מחסן ב"] });
-    const a = await newUser(browser), b = await newUser(browser);
-    await workerJoin(a.page, "אבי"); await approveRest("אבי", null);
-    await workerJoin(b.page, "בני"); await approveRest("בני", null);
-    await expect(a.page.getByRole("heading", { name: "בחר אזור" })).toBeVisible();
-    await a.page.getByRole("button", { name: "מחסן א" }).click();
-    await expect(a.page.getByText("אזור: מחסן א")).toBeVisible();
-    await expect(b.page.getByRole("button", { name: "מחסן א (תפוס)" })).toBeDisabled();
-    await b.page.getByRole("button", { name: "מחסן ב" }).click();
-    await expect(b.page.getByText("אזור: מחסן ב")).toBeVisible();
-    await a.page.getByRole("button", { name: "שחרר אזור" }).click();
-    await expect(a.page.getByRole("heading", { name: "בחר אזור" })).toBeVisible();
-    await expect(b.page.getByText("אזור: מחסן ב")).toBeVisible();
-    await a.ctx.close(); await b.ctx.close();
-  });
-
-  test("pending and blocked workers cannot count", async ({ browser }) => {
-    await seedBase({ areas: ["מחסן א"] });
+  test("pending and blocked workers cannot count; approval opens the counting screen", async ({ browser }) => {
+    await seedBase();
     const admin = await newUser(browser), w = await newUser(browser);
     await adminLogin(admin.page);
     await workerJoin(w.page, "גדי");
@@ -64,13 +31,12 @@ test.describe("worker join and approval", () => {
     const card = admin.page.locator(".card", { has: admin.page.getByRole("heading", { name: "גדי" }) });
     await card.getByRole("button", { name: "חסום" }).click();
     await expect(w.page.getByText("הגישה שלך נחסמה")).toBeVisible();
-    // unblock -> approved, then block an approved worker with an area
+    // unblock -> approved: the counting screen opens (no area step: everybody counts everywhere)
     await card.getByRole("button", { name: "בטל חסימה" }).click();
-    await card.getByLabel("אזור").selectOption({ label: "מחסן א" });
-    await expect(w.page.getByText("אזור: מחסן א")).toBeVisible();
+    await expect(w.page.getByText("שלום גדי")).toBeVisible();
+    await expect(w.page.getByRole("button", { name: "סרוק מיקום" })).toBeVisible();
     await card.getByRole("button", { name: "חסום" }).click();
     await expect(w.page.getByText("הגישה שלך נחסמה")).toBeVisible();
-    expect((await getDocRest("areas/area1"))!.assignedUid).toBeNull();
     await admin.ctx.close(); await w.ctx.close();
   });
 });
@@ -142,22 +108,6 @@ test.describe("worker counting", () => {
     await page.locator("li", { hasText: "גבינה לבנה" }).getByRole("button", { name: "מחק" }).click();
     await expect(page.getByText(/1002 · 24/)).toHaveCount(0);
     await expect.poll(async () => (await countsByLoc()).length).toBe(2);
-    await ctx.close();
-  });
-
-  test("a location outside the area asks for confirmation", async ({ browser }) => {
-    await seedBase({ areas: ["מחסן א"] });
-    const { ctx, page } = await newUser(browser);
-    await readyWorker(page, "שרון");
-    await page.getByPlaceholder("או הקלד מיקום").fill("B-7");
-    await page.getByRole("button", { name: "אישור" }).click();
-    await expect(page.getByText("מחוץ לאזור שלך")).toBeVisible();
-    await page.getByRole("button", { name: "ביטול" }).click();
-    await expect(page.getByText("מיקום פעיל")).toHaveCount(0);
-    await page.getByPlaceholder("או הקלד מיקום").fill("B-7");
-    await page.getByRole("button", { name: "אישור" }).click();
-    await page.getByRole("button", { name: "המשך", exact: true }).click();
-    await expect(page.getByText("מיקום פעיל")).toBeVisible();
     await ctx.close();
   });
 

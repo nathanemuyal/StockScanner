@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import { ADMIN, JOIN_TOKEN, PRODUCTS, adminLogin, adminTab, catalogXlsx, createAuthUser, getDocRest, listDocsRest, newUser, seedBase } from "./helpers";
 
 test.describe("admin setup", () => {
-  test("login, upload catalog xlsx, create areas, show join QR", async ({ browser }) => {
+  test("login, upload catalog xlsx, show join QR", async ({ browser }) => {
     await seedBase({ catalog: false });
     const { ctx, page } = await newUser(browser);
 
@@ -23,24 +23,10 @@ test.describe("admin setup", () => {
     const chunks = await listDocsRest("catalog");
     expect(chunks.flatMap((c) => c.data.products).map((p: any) => p.sku)).toContain("0003"); // leading zero kept
 
-    await adminTab(page, "אזורים");
-    for (const [name, prefix] of [["מחסן א", "A-"], ["מחסן ב", "B-"]]) {
-      await page.getByPlaceholder("שם האזור").fill(name);
-      await page.getByPlaceholder(/קידומות מיקום/).fill(prefix);
-      await page.getByRole("button", { name: "הוסף אזור" }).click();
-      await expect(page.getByRole("heading", { name })).toBeVisible();
-      await expect(page.getByPlaceholder("שם האזור")).toHaveValue("");
-    }
-    expect((await listDocsRest("areas")).map((a) => a.data.name).sort()).toEqual(["מחסן א", "מחסן ב"]);
-
     await adminTab(page, "QR הצטרפות");
     await expect(page.getByAltText("QR הצטרפות")).toBeVisible();
     await expect(page.locator(".linktxt")).toContainText(`/join?t=${JOIN_TOKEN}`);
 
-    // area mode toggle persists
-    await adminTab(page, "אזורים");
-    await page.locator("select").first().selectOption("self");
-    await expect.poll(async () => (await getDocRest("config/settings"))?.areaMode).toBe("self");
     await ctx.close();
   });
 
