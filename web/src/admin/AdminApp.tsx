@@ -9,6 +9,7 @@ import { Notice } from "../ui/Notice";
 import CatalogTab from "./CatalogTab";
 import WorkersTab from "./WorkersTab";
 import JoinTab from "./JoinTab";
+import InstallTab from "./InstallTab";
 import ProgressTab from "./ProgressTab";
 import LookupTab from "./LookupTab";
 import ExportTab from "./ExportTab";
@@ -22,6 +23,7 @@ const TABS = [
   ["catalog", "📦", "קטלוג", CatalogTab],
   ["workers", "👷", "עובדים", WorkersTab],
   ["join", "📱", "QR הצטרפות", JoinTab],
+  ["install", "📲", "התקנת האפליקציה", InstallTab],
   ["progress", "📊", "התקדמות", ProgressTab],
   ["lookup", "🔎", "בדיקת מלאי", LookupTab],
   ["count", "✅", "ספירה", CountTab],
