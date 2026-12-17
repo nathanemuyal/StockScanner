@@ -13,6 +13,11 @@ service cloud.firestore {
       return signedIn() && exists(/databases/$(database)/documents/config/admins)
         && adminDoc().data.get("owner", null) == request.auth.uid;
     }
+    // The owner, or (legacy config/admins without `owner`) the first admin: the one allowed to import the catalog.
+    function isOwnerOrFirst() {
+      return signedIn() && exists(/databases/$(database)/documents/config/admins)
+        && adminDoc().data.get("owner", adminDoc().data.uids[0]) == request.auth.uid;
+    }
     // Signed in (password re-entered) within the last 5 minutes.
     function recentLogin() {
       return request.time < timestamp.value(request.auth.token.auth_time * 1000) + duration.value(5, 'm');
@@ -75,7 +80,7 @@ service cloud.firestore {
 
     match /catalog/{chunk} {
       allow read: if isApproved() || isAdmin();
-      allow write: if isAdmin();
+      allow write: if isOwnerOrFirst(); // importing a catalog is the owner's; co-admins can't replace it
     }
 
     match /areas/{areaId} {
