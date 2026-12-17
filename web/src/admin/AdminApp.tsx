@@ -47,7 +47,15 @@ export default function AdminApp() {
   const go = (k: (typeof TABS)[number][0]) => { setTab(k); setMore(false); setPinned(false); window.scrollTo({ top: 0 }); };
 
   useEffect(() => onAuthStateChanged(auth, async (u: User | null) => {
-    if (!u || u.isAnonymous) return setGate("out");
+    if (!u) return setGate("out");
+    if (u.isAnonymous) { // a worker the owner promoted to admin; anyone else just sees the login form (never signed out)
+      try {
+        const snap = await getDocFromServer(doc(db, "config", "admins"));
+        const uids: string[] = snap.exists() ? snap.data().uids ?? [] : [];
+        if (uids.includes(u.uid)) { setMsg(""); return setGate("admin"); }
+      } catch { /* not an admin: permission denied */ }
+      return setGate("out");
+    }
     // Right after sign-in Firestore may still hold the previous (anonymous) token,
     // so make sure the fresh token is ready and retry once before giving up.
     let reason = "";
@@ -75,7 +83,9 @@ export default function AdminApp() {
   const Active = TABS.find((t) => t[0] === tab)![3];
   return (
     <div className="admin">
-      <Screen title="ניהול ספירה" actions={<Button variant="secondary" onClick={() => signOut(auth)}>התנתק</Button>} />
+      <Screen title="ניהול ספירה" actions={auth.currentUser?.isAnonymous
+        ? <Button variant="secondary" onClick={() => nav("/")}>לעבודה</Button> /* signing out would drop the worker's identity */
+        : <Button variant="secondary" onClick={() => signOut(auth)}>התנתק</Button>} />
 
       {/* desktop: slim icon rail on the side that expands on hover or with the ☰ button */}
       <nav className={`rail noprint${pinned ? " open" : ""}`} aria-label="תפריט ניהול">

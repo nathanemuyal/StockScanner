@@ -1,6 +1,6 @@
-import { useState } from "react";
-import { doc, writeBatch } from "firebase/firestore";
-import { db } from "../firebase";
+import { useEffect, useState } from "react";
+import { arrayRemove, arrayUnion, deleteField, doc, onSnapshot, serverTimestamp, updateDoc, writeBatch } from "firebase/firestore";
+import { auth, db } from "../firebase";
 import Button from "../ui/Button";
 import { Notice } from "../ui/Notice";
 import type { UserDoc, UserStatus } from "../types";
@@ -11,6 +11,25 @@ export default function WorkersTab() {
   const users = useUsers(), areas = useAreas(), counts = useCounts();
   const [err, setErr] = useState("");
   const run = async (f: () => Promise<unknown>) => { setErr(""); try { await f(); } catch (e) { setErr((e as Error).message); } };
+
+  // config/admins: only the owner may change it (rules), so only the owner sees the promote buttons.
+  const [adminUids, setAdminUids] = useState<string[]>([]);
+  const [owner, setOwner] = useState<string | null>(null);
+  useEffect(() => onSnapshot(doc(db, "config", "admins"), (s) => {
+    const d = s.data() as { uids?: string[]; owner?: string } | undefined;
+    setAdminUids(d?.uids ?? []); setOwner(d?.owner ?? d?.uids?.[0] ?? null);
+  }, () => undefined), []);
+  const isOwner = !!owner && auth.currentUser?.uid === owner;
+
+  const makeAdmin = (u: UserDoc) => confirm(
+    `להפוך את ${u.name} למנהל?\n\nהוא ייכנס לניהול ישירות מהטלפון שבו הוא רשום כעובד (7 לחיצות על הכותרת), בלי אימייל וסיסמה. ` +
+    `ההרשאה קשורה לדפדפן של הטלפון הזה: מי שמחזיק אותו פתוח מקבל גישת ניהול, ומחיקת נתוני הדפדפן מבטלת אותה.`,
+  ) && run(() => updateDoc(doc(db, "config", "admins"), {
+    uids: arrayUnion(u.uid), [`members.${u.uid}`]: { email: `${u.name} (עובד, ${u.phone})`, addedAt: serverTimestamp() },
+  }));
+  const removeAdmin = (u: UserDoc) => confirm(`להסיר את ${u.name} מהמנהלים? הוא יישאר עובד.`) && run(() => updateDoc(doc(db, "config", "admins"), {
+    uids: arrayRemove(u.uid), [`members.${u.uid}`]: deleteField(),
+  }));
 
   const setStatus = (u: UserDoc, status: UserStatus) => run(async () => {
     const b = writeBatch(db);
@@ -42,7 +61,7 @@ export default function WorkersTab() {
       {list.map((u) => (
         <div className="card" key={u.uid} style={{ display: "flex", flexDirection: "column", gap: 10 }}>
           <div className="row spread">
-            <h3>{u.name}</h3>
+            <h3>{u.name}{adminUids.includes(u.uid) && " 🔑"}</h3>
             <span className={`badge ${u.status}`}>{{ pending: "ממתין", approved: "מאושר", blocked: "חסום" }[u.status]}</span>
           </div>
           <div className="muted">
@@ -61,6 +80,9 @@ export default function WorkersTab() {
               </>
             )}
             {u.status === "blocked" && <Button className="sm" variant="secondary" onClick={() => setStatus(u, "approved")}>בטל חסימה</Button>}
+            {isOwner && u.status === "approved" && u.uid !== owner && (adminUids.includes(u.uid)
+              ? <Button className="sm" variant="secondary" onClick={() => removeAdmin(u)}>הסר ממנהלים</Button>
+              : <Button className="sm" variant="secondary" onClick={() => makeAdmin(u)}>הפוך למנהל</Button>)}
             <Button className="sm" variant="danger" onClick={() => remove(u)}>מחק</Button>
           </div>
         </div>
