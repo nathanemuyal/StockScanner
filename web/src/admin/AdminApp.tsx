@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { useNavigate } from "react-router-dom";
 import { onAuthStateChanged, signInWithEmailAndPassword, signOut, type User } from "firebase/auth";
-import { doc, getDocFromServer } from "firebase/firestore";
+import { doc, getDocFromServer, onSnapshot } from "firebase/firestore";
 import { auth, db } from "../firebase";
 import Screen, { Loading } from "../ui/Screen";
 import Button from "../ui/Button";
@@ -32,6 +32,8 @@ const TABS = [
   ["admins", "🔑", "מנהלים", AdminsTab],
 ] as const;
 
+// Import/export of files and the admin list belong to the owner only (the matching writes are owner-only in firestore.rules).
+const OWNER_ONLY: readonly string[] = ["catalog", "export", "admins"];
 const MAIN = ["workers", "progress", "count", "unknown"] as const;
 
 type Gate = "loading" | "out" | "admin";
@@ -41,10 +43,21 @@ export default function AdminApp() {
   const [msg, setMsg] = useState("");
   const [tab, setTab] = useState<(typeof TABS)[number][0]>("workers");
   const nav = useNavigate();
+  const [ownerUid, setOwnerUid] = useState<string | null>(null);
   const [pinned, setPinned] = useState(false); // side menu held open (desktop)
   const [more, setMore] = useState(false); // bottom "more" sheet (phone)
   const isMain = (MAIN as readonly string[]).includes(tab);
   const go = (k: (typeof TABS)[number][0]) => { setTab(k); setMore(false); setPinned(false); window.scrollTo({ top: 0 }); };
+
+  useEffect(() => {
+    if (gate !== "admin") return;
+    return onSnapshot(doc(db, "config", "admins"), (d) => {
+      const x = d.data() as { owner?: string; uids?: string[] } | undefined;
+      setOwnerUid(x?.owner ?? x?.uids?.[0] ?? null); // legacy doc without owner: the first admin, like AdminsTab
+    }, () => setOwnerUid(null));
+  }, [gate]);
+  const isOwner = ownerUid !== null && auth.currentUser?.uid === ownerUid;
+  const tabs = TABS.filter((t) => isOwner || !OWNER_ONLY.includes(t[0]));
 
   useEffect(() => onAuthStateChanged(auth, async (u: User | null) => {
     if (!u) return setGate("out");
@@ -80,7 +93,7 @@ export default function AdminApp() {
   if (gate === "loading") return <Screen title="ניהול"><Loading /></Screen>;
   if (gate === "out") return <Login msg={msg} setMsg={setMsg} />;
 
-  const Active = TABS.find((t) => t[0] === tab)![3];
+  const Active = (tabs.find((t) => t[0] === tab) ?? tabs[0])[3];
   return (
     <div className="admin">
       <Screen title="ניהול ספירה" actions={auth.currentUser?.isAnonymous
@@ -91,7 +104,7 @@ export default function AdminApp() {
       <nav className={`rail noprint${pinned ? " open" : ""}`} aria-label="תפריט ניהול">
         <button type="button" className="rail-toggle" aria-label="הצג תפריט" aria-expanded={pinned} onClick={() => setPinned(!pinned)}>☰</button>
         <div role="tablist" aria-orientation="vertical" className="rail-list">
-          {TABS.map(([k, icon, label]) => (
+          {tabs.map(([k, icon, label]) => (
             <button key={k} type="button" role="tab" aria-selected={tab === k} className="rail-item" title={label} onClick={() => go(k)}>
               <span className="nav-icon" aria-hidden="true">{icon}</span>
               <span className="rail-label">{label}{k === "unknown" && <UnknownBadge />}</span>
@@ -107,7 +120,7 @@ export default function AdminApp() {
 
       {/* phone: fixed bottom bar with the main options, the rest under "more" */}
       <nav className="bottombar noprint" aria-label="ניווט ראשי">
-        {TABS.filter((t) => (MAIN as readonly string[]).includes(t[0])).map(([k, icon, label]) => (
+        {tabs.filter((t) => (MAIN as readonly string[]).includes(t[0])).map(([k, icon, label]) => (
           <button key={k} type="button" aria-current={tab === k ? "page" : undefined} className="bb-item" onClick={() => go(k)}>
             <span className="nav-icon" aria-hidden="true">{icon}</span>
             <span>{label}{k === "unknown" && <UnknownBadge />}</span>
@@ -121,7 +134,7 @@ export default function AdminApp() {
         <>
           <div className="sheet-backdrop noprint" onClick={() => setMore(false)} />
           <div className="sheet noprint" role="menu">
-            {TABS.filter((t) => !(MAIN as readonly string[]).includes(t[0])).map(([k, icon, label]) => (
+            {tabs.filter((t) => !(MAIN as readonly string[]).includes(t[0])).map(([k, icon, label]) => (
               <button key={k} type="button" role="menuitem" aria-current={tab === k ? "page" : undefined} className="sheet-item" onClick={() => go(k)}>
                 <span className="nav-icon" aria-hidden="true">{icon}</span>{label}
               </button>

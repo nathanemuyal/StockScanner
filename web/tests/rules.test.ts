@@ -215,9 +215,13 @@ describe("co-admins", () => {
     await assertFails(updateDoc(ref("co"), { owner: "co" }));
     await assertFails(updateDoc(ref("co"), { uids: arrayRemove("admin") }));
   });
+  it("co-admin cannot import the catalog; the owner can", async () => {
+    await assertFails(setDoc(doc(as("co"), "catalog/0"), { idx: 0, version: 2, products: [] }));
+    await assertFails(deleteDoc(doc(as("co"), "catalog/0")));
+    await assertSucceeds(setDoc(doc(as("admin"), "catalog/0"), { idx: 0, version: 2, products: [] }));
+  });
   it("co-admin has full panel rights otherwise", async () => {
     const db = as("co");
-    await assertSucceeds(setDoc(doc(db, "catalog/0"), { idx: 0, version: 2, products: [] }));
     await assertSucceeds(updateDoc(doc(db, "users/p1"), { status: "approved", areaId: "a1" }));
     await assertSucceeds(updateDoc(doc(db, "config/settings"), { areaMode: "self" }));
   });
