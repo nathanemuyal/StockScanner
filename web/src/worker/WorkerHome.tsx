@@ -6,6 +6,7 @@ import { auth, db } from "../firebase";
 import type { UserDoc } from "../types";
 import Screen, { Loading } from "../ui/Screen";
 import { Notice } from "../ui/Notice";
+import InstallPrompt from "../ui/InstallPrompt";
 import Counting from "./Counting";
 import PendingWrites from "./PendingWrites";
 import "./worker.css";
@@ -44,7 +45,7 @@ export default function WorkerHome() {
   }, [uid, !!me]);
 
   const banner = !online && <div className="w-offline">אין חיבור - עובד במצב לא מקוון</div>;
-  const wrap = (body: React.ReactNode) => <Screen title="ספירת מלאי">{banner}{body}</Screen>;
+  const wrap = (body: React.ReactNode) => <Screen title="ספירת מלאי">{banner}<InstallPrompt />{body}</Screen>;
 
   if (user === undefined || me === undefined) return wrap(<Loading />);
   if (!user || !me) return wrap(<Notice kind="info">יש לסרוק את קוד ה-QR שקיבלת מהמנהל כדי להצטרף. <Link to="/join">להצטרפות</Link></Notice>);
