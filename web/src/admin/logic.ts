@@ -71,6 +71,13 @@ export function searchCounts<T extends CountDoc>(counts: T[], q: string): T[] {
   return counts.filter((c) => [c.sku, c.barcode, c.description, c.location, c.userName].some((v) => (v ?? "").toLowerCase().includes(s)));
 }
 
+/** One worker's counts, optionally narrowed to a shelf (exact location) and/or a product (sku, barcode or description text). */
+export function workerCountsFilter<T extends CountDoc>(counts: T[], uid: string, location: string, product: string): T[] {
+  const s = product.trim().toLowerCase();
+  return counts.filter((c) => c.uid === uid && (!location || c.location === location)
+    && (!s || [c.sku, c.barcode, c.description].some((v) => (v ?? "").toLowerCase().includes(s))));
+}
+
 export function fmtTime(t?: { toDate(): Date } | null): string {
   return t ? t.toDate().toLocaleString("he-IL", { dateStyle: "short", timeStyle: "short" }) : "—";
 }

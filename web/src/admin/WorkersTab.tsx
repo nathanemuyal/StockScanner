@@ -6,6 +6,7 @@ import { Notice } from "../ui/Notice";
 import type { UserDoc, UserStatus } from "../types";
 import { useAreas, useCounts, useUsers } from "./hooks";
 import { fmtTime, sortUsers } from "./logic";
+import WorkerCounts from "./WorkerCounts";
 
 export default function WorkersTab() {
   const users = useUsers(), areas = useAreas(), counts = useCounts();
@@ -85,6 +86,7 @@ export default function WorkersTab() {
               : <Button className="sm" variant="secondary" onClick={() => makeAdmin(u)}>הפוך למנהל</Button>)}
             <Button className="sm" variant="danger" onClick={() => remove(u)}>מחק</Button>
           </div>
+          {isOwner && <WorkerCounts user={u} counts={counts} />}
         </div>
       ))}
     </>

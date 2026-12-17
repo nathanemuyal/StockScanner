@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { computeStats, generateJoinToken, lastCounts, parsePrefixes, searchCounts, sortUsers, uncountedProducts } from "../src/admin/logic";
+import { computeStats, generateJoinToken, lastCounts, parsePrefixes, searchCounts, sortUsers, uncountedProducts, workerCountsFilter } from "../src/admin/logic";
 import type { CountDoc, UserDoc } from "../src/types";
 
 const ts = (ms: number) => ({ toMillis: () => ms, toDate: () => new Date(ms) }) as never;
@@ -58,5 +58,18 @@ describe("stats", () => {
     expect(lastCounts(r, 1)[0].sku).toBe("y");
     expect(searchCounts(r, "Y")).toHaveLength(1);
     expect(searchCounts(r, "")).toHaveLength(2);
+  });
+});
+
+describe("workerCountsFilter", () => {
+  const rows = [c({ uid: "u1", location: "A-1", sku: "100", description: "נייר" }), c({ uid: "u1", location: "B-2", sku: "200", barcode: "729", description: "כוס" }),
+    c({ uid: "u2", location: "A-1", sku: "100", description: "נייר" })];
+  it("keeps only that worker, then narrows by shelf and product", () => {
+    expect(workerCountsFilter(rows, "u1", "", "")).toHaveLength(2);
+    expect(workerCountsFilter(rows, "u1", "A-1", "")).toHaveLength(1);
+    expect(workerCountsFilter(rows, "u1", "", "כוס")).toHaveLength(1);
+    expect(workerCountsFilter(rows, "u1", "", "729")).toHaveLength(1);
+    expect(workerCountsFilter(rows, "u1", "B-2", "נייר")).toHaveLength(0);
+    expect(workerCountsFilter(rows, "u2", "", "").every((r) => r.uid === "u2")).toBe(true);
   });
 });
