@@ -6,6 +6,7 @@
  *     (extension cut, invalid/control chars and whitespace -> "_", trim "_ .", blank -> "excel", max 80).
  *  2. Detail sheet (first sheet, named "Sheet1" like Android) headers, in order:
  *     מקט, תאור, ברקוד, מיקום, סוג כמות, תכולת אריזה, כמות אריזות, יחידות בודדות, כמות יחידות, נספר בתאריך.
+ *     יחידות בודדות: for type יחידות it equals כמות יחידות (loose units outside a carton); for מעורב the loose part.
  *     One row per scanned (מקט, מיקום, ברקוד); only counted rows (a log, uncounted catalog products are NOT written).
  *     Rows grouped by מקט, ordered by the sku's first-counted row, then by creation order inside the sku (groupedBySku).
  *     Every cell is text (sku/barcode keep leading zeros); counted-at is local "yyyy-MM-dd HH:mm", blank when unknown.
@@ -222,7 +223,9 @@ function productRows(rows: Row[]): string[][] {
   return rows.map(({ c }) => [
     c.sku, c.description ?? "", c.barcode ?? "", c.location,
     normalizeType(c.quantityType), String(c.packageContent ?? 0), String(c.packageCount ?? 0),
-    String(c.looseUnits ?? 0), String(c.quantity ?? 0), formatCountedAt(c.updatedAt),
+    // units-only counts are loose units by definition: they go to "יחידות בודדות" (mixed keeps its own loose part)
+    String(normalizeType(c.quantityType) === "יחידות" ? (c.quantity ?? 0) : (c.looseUnits ?? 0)),
+    String(c.quantity ?? 0), formatCountedAt(c.updatedAt),
   ]);
 }
 
