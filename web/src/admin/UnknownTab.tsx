@@ -76,15 +76,28 @@ function ItemCard({ row, catalog, onError }: { row: Row; catalog: Catalog | null
     setBusy(false);
   };
   const link = (p: Product) => run(async () => {
-    await setDoc(doc(db, "barcodeAliases", row.barcode), { sku: p.sku, createdAt: serverTimestamp() });
-    await writeCount(row, p.sku, p.description);
+    if (row.barcode) {
+      await setDoc(doc(db, "barcodeAliases", row.barcode), { sku: p.sku, createdAt: serverTimestamp() });
+      await writeCount(row, p.sku, p.description);
+    } else {
+      // photo request without a barcode: count under the product's own barcode, no alias to create
+      await writeCount({ ...row, barcode: p.barcode }, p.sku, p.description);
+    }
     await updateDoc(itemRef, { status: "linked", sku: p.sku });
   });
   const reject = () => run(() => updateDoc(itemRef, { status: "rejected" }));
+  const [zoom, setZoom] = useState(false);
 
   return (
     <div className="card" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-      <div><b dir="ltr">{row.barcode}</b> {!open && <small className="muted">· {row.status}{row.sku ? ` (${row.sku})` : ""}</small>}</div>
+      <div>
+        {row.barcode ? <b dir="ltr">{row.barcode}</b> : <b>📷 לא נמצא ברקוד — תמונת מוצר</b>}{" "}
+        {!open && <small className="muted">· {row.status}{row.sku ? ` (${row.sku})` : ""}</small>}
+      </div>
+      {row.photo && (
+        <img src={row.photo} alt="תמונת המוצר שנשלחה" onClick={() => setZoom(!zoom)}
+          style={{ width: zoom ? "100%" : 140, maxWidth: "100%", borderRadius: 8, cursor: "zoom-in", alignSelf: "flex-start" }} />
+      )}
       <small>{row.description || "ללא תיאור"} · כמות: {row.quantity} · מיקום: {row.location} · {row.userName} · {fmt(row.createdAt)}</small>
       {open && mode === "" && (
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
