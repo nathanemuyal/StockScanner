@@ -3,7 +3,7 @@ import { collection, deleteDoc, doc, onSnapshot, query, serverTimestamp, setDoc,
 import { db } from "../firebase";
 import type { Area, CountDoc, Product, UnknownItem, UserDoc } from "../types";
 import { defineBarcode, loadCatalog, type Catalog } from "../lib/catalog";
-import { findCatalogCode, nearCatalogCodes } from "../lib/codeMatch";
+import { findCatalogCode } from "../lib/codeMatch";
 import { locationInArea } from "../lib/areas";
 import { Link } from "react-router-dom";
 import Screen, { Loading } from "../ui/Screen";
@@ -43,7 +43,6 @@ export default function Counting({ me, area, onRelease, canDefine }: Props) {
   const [msg, setMsg] = useState<string | null>(null);
   const [notFound, setNotFound] = useState<string | null>(null);
   /** A code not in the catalog that is one or two characters off a catalog code: maybe a misread. */
-  const [suspect, setSuspect] = useState<{ code: string; near: { code: string; product: Product }[] } | null>(null);
   const [text, setText] = useState("");
   const [openUnknown, setOpenUnknown] = useState<UnknownItem[]>([]);
 
@@ -135,7 +134,7 @@ export default function Counting({ me, area, onRelease, canDefine }: Props) {
     if (!locationInArea(v, area)) setPendingLoc(v); else setLocation(v);
   };
 
-  const pick = (p: Product, code = p.barcode) => { setProduct(p); setBarcode(code); setNotFound(null); setSuspect(null); setMode("qty"); };
+  const pick = (p: Product, code = p.barcode) => { setProduct(p); setBarcode(code); setNotFound(null); setMode("qty"); };
 
   const onBarcode = (code: string) => {
     // the same code in another spelling (UPC-A as 13 digits, a "]C1" prefix, zeros lost in Excel) counts under the
@@ -147,9 +146,7 @@ export default function Counting({ me, area, onRelease, canDefine }: Props) {
     const bySku = catalog?.bySku.get(code);
     if (bySku) return pick(bySku);
     setMode("idle");
-    // close to a catalog code: ask for a rescan first (never replace the scan with the catalog code)
-    const near = catalog ? nearCatalogCodes(catalog, code) : [];
-    if (near.length) { setSuspect({ code, near }); return; }
+    // unknown code: a worker sends it to the admin, the admin links it to a מקט himself (no guessing from similar codes)
     setNotFound(code);
   };
 
@@ -210,21 +207,6 @@ export default function Counting({ me, area, onRelease, canDefine }: Props) {
           </div>
         </Notice>
       )}
-      {suspect && (
-        <Notice kind="warning">
-          הברקוד שנקרא אינו בקטלוג:
-          <div className="w-code" dir="ltr">{suspect.code}</div>
-          הוא שונה בספרה אחת או שתיים מ:
-          {suspect.near.map((n) => (
-            <div key={n.code}><b dir="ltr">{n.code}</b> · {n.product.description || n.product.sku}</div>
-          ))}
-          ייתכן שהסריקה שגויה. השוו לספרות המודפסות על המוצר.
-          <div className="w-row" style={{ marginTop: 8 }}>
-            <Button onClick={() => { setSuspect(null); setMode("scanProd"); }}>סרוק שוב</Button>
-            <Button variant="secondary" onClick={() => { const c = suspect.code; setSuspect(null); setNotFound(c); }}>הקוד נכון</Button>
-          </div>
-        </Notice>
-      )}
       {notFound && (location
         ? canDefine
           ? <DefineForm barcode={notFound} catalog={catalog} onDefine={defineAndCount} onCancel={() => setNotFound(null)}
@@ -261,9 +243,9 @@ export default function Counting({ me, area, onRelease, canDefine }: Props) {
           <div className="card w-location"><small className="muted">מיקום פעיל</small><div className="w-big">{location}</div>
             <div className="w-row" style={{ width: "100%" }}>
               <Button variant="secondary" onClick={() => { setLocation(null); setNotFound(null); }}>סיים מיקום</Button>
-              <Button onClick={() => { setLocation(null); setNotFound(null); setSuspect(null); setMode("scanLoc"); }}>מיקום הבא ›</Button>
+              <Button onClick={() => { setLocation(null); setNotFound(null); setMode("scanLoc"); }}>מיקום הבא ›</Button>
             </div></div>
-          <Button block onClick={() => { setNotFound(null); setSuspect(null); setMode("scanProd"); }}>סרוק מוצר</Button>
+          <Button block onClick={() => { setNotFound(null); setMode("scanProd"); }}>סרוק מוצר</Button>
           <ManualEntry label="או הקלד ברקוד" onSubmit={onBarcode} />
           <label>חיפוש לפי מקט / תיאור
             <input value={text} onChange={(e) => setText(e.target.value)} />

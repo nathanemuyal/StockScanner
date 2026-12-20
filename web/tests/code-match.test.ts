@@ -1,6 +1,6 @@
 /** Matching a scan to the catalog: the same code in another spelling matches, a close code never does. */
 import { describe, expect, it } from "vitest";
-import { codeKeys, findCatalogCode, nearCatalogCodes, stripPrefix } from "../src/lib/codeMatch";
+import { codeKeys, findCatalogCode, stripPrefix } from "../src/lib/codeMatch";
 import { indexCatalog } from "../src/lib/catalog";
 import type { Product } from "../src/types";
 
@@ -29,10 +29,8 @@ describe("catalog match", () => {
     expect(stripPrefix("]C1I7296015094025")).toBe("I7296015094025");
   });
 
-  it("flags a code not in the catalog that is one or two characters off a catalog code", () => {
-    expect(nearCatalogCodes(cat, "8290062491096")).toEqual([]); // 3 digits off: unrelated
-    expect(nearCatalogCodes(cat, "7290001941096").map((n) => n.code)).toEqual(["7290001491096"]); // swap
-    expect(nearCatalogCodes(cat, "7290071491036").map((n) => n.code)).toEqual(["7290001491096"]); // 2 digits off
-    expect(nearCatalogCodes(cat, "12345")).toEqual([]); // too short to judge
+  it("never matches a code that is merely close to a catalog code", () => {
+    expect(findCatalogCode(cat, "7290001491036")).toBeNull(); // two digits off
+    expect(findCatalogCode(cat, "7290001941096")).toBeNull(); // neighbours swapped
   });
 });
