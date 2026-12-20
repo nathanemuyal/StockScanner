@@ -411,4 +411,12 @@ describe("security hardening", () => {
     await assertFails(setDoc(doc(as("w1"), "unknownItems/u3"), { ...ok, note: "x" }));
     await assertSucceeds(setDoc(doc(as("w1"), "unknownItems/u4"), ok));
   });
+  it("worker may send a photo instead of a barcode, but only a small JPEG", async () => {
+    const photo = "data:image/jpeg;base64," + "A".repeat(1000);
+    const ok = { barcode: "", photo, description: "d", quantity: 2, location: "A-1", areaId: "a1", uid: "w1", userName: "w", status: "open", createdAt: serverTimestamp() };
+    await assertSucceeds(setDoc(doc(as("w1"), "unknownItems/p1"), ok));
+    await assertFails(setDoc(doc(as("w1"), "unknownItems/p2"), (({ photo: _p, ...noPhoto }) => noPhoto)(ok))); // no barcode and no photo: nothing to identify the product
+    await assertFails(setDoc(doc(as("w1"), "unknownItems/p3"), { ...ok, photo: "data:image/jpeg;base64," + "A".repeat(200_000) }));
+    await assertFails(setDoc(doc(as("w1"), "unknownItems/p4"), { ...ok, photo: "http://evil.example/x.jpg" }));
+  });
 });

@@ -91,9 +91,15 @@ export interface ParseError { row: number; message: string }
 
 export type UnknownStatus = "open" | "linked" | "added" | "rejected";
 
-/** A barcode a worker scanned that is not in the catalog; waits for the admin. */
+/**
+ * A barcode a worker scanned that is not in the catalog, or a product whose barcode the worker could not find
+ * (empty `barcode` + `photo`); waits for the admin.
+ */
 export interface UnknownItem {
+  /** empty when the worker found no barcode and sent a photo instead */
   barcode: string;
+  /** JPEG data URL of the product, sent when the barcode was not found */
+  photo?: string;
   description: string;
   quantity: number;
   location: string;

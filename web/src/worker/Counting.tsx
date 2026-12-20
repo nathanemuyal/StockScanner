@@ -5,6 +5,7 @@ import type { Area, CountDoc, Product, UnknownItem, UserDoc } from "../types";
 import { defineBarcode, loadCatalog, type Catalog } from "../lib/catalog";
 import { findCatalogCode } from "../lib/codeMatch";
 import { locationInArea } from "../lib/areas";
+import { compressPhoto } from "../lib/photo";
 import { Link } from "react-router-dom";
 import Screen, { Loading } from "../ui/Screen";
 import Button from "../ui/Button";
@@ -42,6 +43,8 @@ export default function Counting({ me, area, onRelease, canDefine }: Props) {
   const [areaTotal, setAreaTotal] = useState(0);
   const [msg, setMsg] = useState<string | null>(null);
   const [notFound, setNotFound] = useState<string | null>(null);
+  /** the worker found no barcode on the product: the photo form is open */
+  const [photoReq, setPhotoReq] = useState(false);
   /** A code not in the catalog that is one or two characters off a catalog code: maybe a misread. */
   const [text, setText] = useState("");
   const [openUnknown, setOpenUnknown] = useState<UnknownItem[]>([]);
@@ -91,15 +94,17 @@ export default function Counting({ me, area, onRelease, canDefine }: Props) {
   }, [myCounts]);
   const pendingHere = useMemo(() => openUnknown.filter((u) => u.location === location).length, [openUnknown, location]);
 
-  const sendUnknown = (barcode: string, description: string, quantity: number) => {
+  const sendUnknown = (barcode: string, description: string, quantity: number, photo?: string) => {
     if (!location) return;
     const item: Omit<UnknownItem, "createdAt"> = {
       barcode, description, quantity, location, areaId: me.areaId, uid: me.uid, userName: me.name, status: "open",
+      ...(photo ? { photo } : {}),
     };
     // offline-safe: do not await the server ack
     setDoc(doc(collection(db, "unknownItems")), { ...item, createdAt: serverTimestamp() })
       .catch(() => setMsg("השליחה למנהל נכשלה"));
     setNotFound(null);
+    setPhotoReq(false);
     setMsg("נשלח למנהל");
     setMode("scanProd");
   };
@@ -247,6 +252,9 @@ export default function Counting({ me, area, onRelease, canDefine }: Props) {
             </div></div>
           <Button block onClick={() => { setNotFound(null); setMode("scanProd"); }}>סרוק מוצר</Button>
           <ManualEntry label="או הקלד ברקוד" onSubmit={onBarcode} />
+          {photoReq
+            ? <PhotoRequestForm onSend={(desc, qty, photo) => sendUnknown("", desc, qty, photo)} onCancel={() => setPhotoReq(false)} />
+            : <Button block variant="secondary" onClick={() => { setNotFound(null); setPhotoReq(true); }}>📷 לא מוצא ברקוד — שלח תמונה למנהל</Button>}
           <label>חיפוש לפי מקט / תיאור
             <input value={text} onChange={(e) => setText(e.target.value)} />
           </label>
@@ -302,6 +310,43 @@ function UnknownForm({ barcode, onSend, onCancel }: {
     <form className="card" style={{ display: "flex", flexDirection: "column", gap: 10 }}
       onSubmit={(e) => { e.preventDefault(); if (valid) onSend(barcode, desc.trim(), n); }}>
       <Notice kind="warning">ברקוד לא נמצא בקטלוג — נשלח למנהל<br /><b dir="ltr">{barcode}</b></Notice>
+      <label>תיאור (אופציונלי)<input value={desc} onChange={(e) => setDesc(e.target.value)} /></label>
+      <label>כמות (יחידות)<input type="number" inputMode="numeric" min={1} value={qty} onChange={(e) => setQty(e.target.value)} /></label>
+      <div className="w-row">
+        <Button type="submit" disabled={!valid}>שלח למנהל</Button>
+        <Button type="button" variant="secondary" onClick={onCancel}>ביטול</Button>
+      </div>
+    </form>
+  );
+}
+
+/** The worker cannot find the barcode on the product: send the admin a photo of it (+ optional note and quantity). */
+function PhotoRequestForm({ onSend, onCancel }: {
+  onSend: (description: string, quantity: number, photo: string) => void; onCancel: () => void;
+}) {
+  const [photo, setPhoto] = useState("");
+  const [desc, setDesc] = useState("");
+  const [qty, setQty] = useState("1");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const n = Number(qty);
+  const valid = Number.isFinite(n) && n > 0 && !!photo && !busy;
+  const onFile = async (f: File | undefined) => {
+    if (!f) return;
+    setBusy(true); setErr("");
+    try { setPhoto(await compressPhoto(f)); } catch { setPhoto(""); setErr("לא הצלחתי לעבד את התמונה, נסה לצלם שוב"); }
+    setBusy(false);
+  };
+  return (
+    <form className="card" style={{ display: "flex", flexDirection: "column", gap: 10 }}
+      onSubmit={(e) => { e.preventDefault(); if (valid) onSend(desc.trim(), n, photo); }}>
+      <Notice kind="warning">לא מצאת ברקוד? צלם את המוצר ושלח למנהל — הוא ישייך אותו למקט</Notice>
+      <label>{photo ? "צלם שוב" : "צלם את המוצר"}
+        <input type="file" accept="image/*" capture="environment" onChange={(e) => { void onFile(e.target.files?.[0]); e.target.value = ""; }} />
+      </label>
+      {busy && <small className="muted">מעבד תמונה…</small>}
+      {photo && <img src={photo} alt="תמונת המוצר" style={{ maxWidth: "100%", maxHeight: 240, borderRadius: 8, alignSelf: "center" }} />}
+      {err && <Notice kind="error">{err}</Notice>}
       <label>תיאור (אופציונלי)<input value={desc} onChange={(e) => setDesc(e.target.value)} /></label>
       <label>כמות (יחידות)<input type="number" inputMode="numeric" min={1} value={qty} onChange={(e) => setQty(e.target.value)} /></label>
       <div className="w-row">

@@ -49,8 +49,11 @@ service cloud.firestore {
         && num(d.quantity, 10000000);
     }
     function validUnknown(d) {
-      return d.keys().hasOnly(["barcode", "description", "quantity", "location", "areaId", "uid", "userName", "status", "createdAt"])
+      return d.keys().hasOnly(["barcode", "photo", "description", "quantity", "location", "areaId", "uid", "userName", "status", "createdAt"])
         && str(d.barcode, 64) && str(d.description, 300) && str(d.location, 64) && str(d.userName, 100)
+        // photo: a JPEG data URL (≤ MAX_PHOTO_CHARS in src/lib/photo.ts); without a barcode the photo is the whole request
+        && (!("photo" in d) || (str(d.photo, 200000) && d.photo.matches("^data:image/jpeg;base64,.*")))
+        && (d.barcode.size() > 0 || "photo" in d)
         && d.quantity is number && d.quantity > 0 && d.quantity <= 10000000;
     }
 
