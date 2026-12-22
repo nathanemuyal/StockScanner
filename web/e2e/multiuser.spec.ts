@@ -151,12 +151,12 @@ test("owner adds a co-admin who can log in; non-owner cannot manage admins or re
   expect((await getDocRest("config/admins"))!.uids).toHaveLength(2);
 
   await adminLogin(co.page, { email: "co@test.local", password: "coPass123" });
-  await adminTab(co.page, "מנהלים");
-  await expect(co.page.getByText("רק הבעלים יכול להוסיף או להסיר מנהלים")).toBeVisible();
+  // catalog import, file export and the admin list are owner-only: a co-admin does not get those tabs
+  for (const name of ["מנהלים", "ייצוא", "קטלוג"]) await expect(co.page.getByRole("tab", { name })).toHaveCount(0);
   await expect(co.page.getByRole("button", { name: "צור והוסף מנהל" })).toHaveCount(0);
-  // co-admin has the full panel otherwise
-  await adminTab(co.page, "ייצוא");
-  await expect(co.page.getByRole("button", { name: "הורד קבצי ספירה" })).toBeVisible();
+  // co-admin has the rest of the panel
+  await adminTab(co.page, "התקדמות");
+  await expect(co.page.getByRole("tab", { name: "התקדמות" })).toHaveAttribute("aria-selected", "true");
   if (hasFeature("src/admin/ExportTab.tsx", /ResetSection/)) {
     await expect(co.page.getByText(/איפוס/)).toHaveCount(0);
     await adminTab(owner.page, "ייצוא");
