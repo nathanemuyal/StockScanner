@@ -47,12 +47,21 @@ counts/{countId}   { sku, barcode, description, location, areaId, uid, userName,
 unknownItems/{id}  { barcode, description, quantity, location, areaId, uid, userName,
                      status: "open"|"linked"|"added"|"rejected", sku?, createdAt }
 barcodeAliases/{barcode} { sku, createdAt }                                  // admin only write
-extraProducts/{sku}      { sku, barcode, description, location, extra }      // legacy, read-only: no new מקטים
+extraProducts/{sku}      { sku, barcode, description, location, extra, barcodes?, manual, createdBy, createdAt }
+                         // מקטים added by hand by the owner (catalog tab); older docs without `manual` are read-only
 ```
 - Unknown barcode flow: a worker scanning a barcode not in the catalog creates an `unknownItems`
   doc (worker: create own "open" + read own; admin: all). Admin tab "לא מוכרים" links it to an
-  existing SKU (alias + quantity added to `counts`) or rejects it. New מקטים are never created:
-  only the uploaded catalog's מקטים (rules make `extraProducts` read-only). When the admin counts
+  existing SKU (alias + quantity added to `counts`) or rejects it. Unknown barcodes never create a מקט: they only
+  link to catalog מקטים.
+- Manual מקטים: the one other way to create a מקט. The owner adds a product missing from the Excel in the catalog tab
+  ("הוסף מקט": מקט, תאור, מיקום, barcodes — the first is the primary `barcode`, the rest go to `barcodes` like rows of
+  the "ברקודים כפולים" sheet). `validateManualSku` (admin/logic.ts) refuses an existing מקט and a barcode that already
+  belongs to a מקט (aliases and other spellings of the code included). Stored in `extraProducts/{sku}` with
+  `manual: true`, outside the catalog chunks, so re-importing the Excel keeps them; if the new Excel has the same מקט
+  the Excel row wins. Rules: create only (never overwrite) by the owner, delete only manual docs, no update.
+  A worker whose scan misses re-reads the admin additions once (`loadCatalog`, chunks stay cached) before reporting
+  the code as unknown, so a just-added מקט is found without reloading. When the admin counts
   (tab "ספירה") and scans an unknown code, it is linked to a catalog מקט right there and counted.
   `loadCatalog()` merges aliases/extraProducts over the chunked catalog;
   export includes extra products plus a "לא מוכרים" sheet of still-open items.

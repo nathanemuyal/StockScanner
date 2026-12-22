@@ -9,6 +9,8 @@ export interface Product {
   extra: Record<string, string>;
   /** extra barcodes of this sku from the "ברקודים כפולים" sheet (Android BarcodeEntity rows) */
   barcodes?: BarcodeInfo[];
+  /** added by hand in the admin catalog tab (extraProducts), not by the Excel import */
+  manual?: boolean;
 }
 
 export type BarcodeRole = "בודד" | "אריזה" | "מעורב";
@@ -111,5 +113,8 @@ export interface UnknownItem {
   createdAt?: Timestamp | null;
 }
 
-/** extraProducts/{sku}: product added by the admin after a worker met an unknown barcode */
-export type ExtraProductDoc = Product;
+/**
+ * extraProducts/{sku}: a מקט missing from the Excel, added by hand by the owner in the catalog tab (`manual: true`).
+ * Kept outside the catalog chunks, so a new Excel import does not wipe it. Older docs (no `manual`) are read-only.
+ */
+export type ExtraProductDoc = Product & { manual?: boolean; createdBy?: string; createdAt?: Timestamp | null };

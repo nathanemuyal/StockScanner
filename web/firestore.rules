@@ -136,10 +136,24 @@ service cloud.firestore {
       allow write: if isAdmin();
     }
 
-    // New מקטים are not allowed: only the uploaded catalog's מקטים. Old docs stay readable.
+    // מקטים missing from the Excel, added by hand by the owner (catalog tab) — the only way to create a מקט outside
+    // the import. Create only (an existing מקט doc is never overwritten), marked manual, by the owner; a manual one may
+    // be deleted by the owner. Older docs (no `manual`) stay read-only. Workers never write here.
     match /extraProducts/{sku} {
       allow read: if isApproved() || isAdmin();
-      allow write: if false;
+      allow create: if isOwnerOrFirst()
+        && request.resource.data.keys().hasOnly(["sku", "barcode", "description", "location", "extra", "barcodes",
+                                                 "manual", "createdBy", "createdAt"])
+        && request.resource.data.sku == sku && str(sku, 100) && sku.size() > 0
+        && request.resource.data.manual == true
+        && request.resource.data.createdBy == request.auth.uid
+        && str(request.resource.data.barcode, 100)
+        && str(request.resource.data.description, 500)
+        && str(request.resource.data.location, 100)
+        && request.resource.data.extra is map
+        && request.resource.data.get("barcodes", []) is list && request.resource.data.get("barcodes", []).size() <= 50;
+      allow delete: if isOwnerOrFirst() && resource.data.get("manual", false) == true;
+      allow update: if false;
     }
 
     // Audit log of count resets: only the owner right after re-authenticating; immutable.

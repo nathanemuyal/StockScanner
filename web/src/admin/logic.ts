@@ -1,4 +1,6 @@
-import type { Area, CountDoc, UserDoc } from "../types";
+import type { Area, CountDoc, Product, UserDoc } from "../types";
+import type { Catalog } from "../lib/catalog";
+import { findCatalogCode } from "../lib/codeMatch";
 
 export type CountRow = CountDoc & { id: string };
 
@@ -80,4 +82,40 @@ export function workerCountsFilter<T extends CountDoc>(counts: T[], uid: string,
 
 export function fmtTime(t?: { toDate(): Date } | null): string {
   return t ? t.toDate().toLocaleString("he-IL", { dateStyle: "short", timeStyle: "short" }) : "—";
+}
+
+export interface ManualSkuInput { sku: string; description: string; location: string; barcodes: string }
+export type ManualSkuResult = { ok: true; product: Product } | { ok: false; error: string };
+
+/** Barcodes typed in one field, separated by commas, spaces or new lines; duplicates dropped, order kept. */
+export function parseBarcodeList(s: string): string[] {
+  return [...new Set(s.split(/[\s,;]+/).map((x) => x.trim()).filter(Boolean))];
+}
+
+/**
+ * Check a מקט the owner adds by hand (a product missing from the Excel) against the loaded catalog. The same fields
+ * as an Excel row: מקט (required, kept as text), תאור, מיקום, and barcodes (the first = the primary ברקוד, the rest
+ * like rows of the "ברקודים כפולים" sheet). A מקט that already exists, or a barcode that already belongs to another
+ * מקט (also in another spelling of the same code), is refused.
+ */
+export function validateManualSku(cat: Catalog, input: ManualSkuInput): ManualSkuResult {
+  const sku = input.sku.trim();
+  if (!sku) return { ok: false, error: "יש להזין מקט" };
+  if (sku.includes("/")) return { ok: false, error: "המקט לא יכול להכיל את התו /" };
+  if (sku.length > 100) return { ok: false, error: "המקט ארוך מדי" };
+  if (cat.bySku.has(sku)) return { ok: false, error: `המקט ${sku} כבר קיים בקטלוג` };
+  const codes = parseBarcodeList(input.barcodes);
+  for (const b of codes) {
+    if (b.length > 100) return { ok: false, error: `הברקוד ${b} ארוך מדי` };
+    const hit = findCatalogCode(cat, b);
+    const owner = hit ? cat.byBarcode.get(hit) : undefined;
+    if (owner) return { ok: false, error: `הברקוד ${b} כבר משויך למקט ${owner.sku}` };
+    if (cat.info.has(b)) return { ok: false, error: `הברקוד ${b} כבר רשום בקטלוג` };
+  }
+  const [primary = "", ...rest] = codes;
+  const product: Product = {
+    sku, barcode: primary, description: input.description.trim(), location: input.location.trim(), extra: {}, manual: true,
+  };
+  if (rest.length) product.barcodes = rest.map((barcode, seq) => ({ barcode, role: "בודד" as const, content: 0, seq }));
+  return { ok: true, product };
 }
