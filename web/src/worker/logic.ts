@@ -40,3 +40,27 @@ export function joinTokenFromQr(value: string): string | null {
     return t || null;
   } catch { return null; }
 }
+
+/** Location as compared for the finished-location lock: typed "a-1 " and scanned "A-1" are one shelf. */
+export const normLocation = (s: string) => s.trim().toUpperCase();
+
+/**
+ * Locations this worker already finished: every location with a count of theirs, except the one they are on now.
+ * A finished location is locked: no list, no going back, no adding, unless its QR is scanned again.
+ */
+export function finishedLocations(myCounts: { location: string }[], active: string | null): Set<string> {
+  const s = new Set(myCounts.map((c) => normLocation(c.location)));
+  if (active) s.delete(normLocation(active));
+  return s;
+}
+
+/**
+ * How a worker may enter a location: "open" = never counted there (normal), "revisit" = finished but its QR was
+ * scanned again (add-only, earlier counts stay hidden), "locked" = finished and only typed/picked, refused.
+ */
+export function locationAccess(location: string, finished: Set<string>, viaQr: boolean): "open" | "revisit" | "locked" {
+  if (!finished.has(normLocation(location))) return "open";
+  return viaQr ? "revisit" : "locked";
+}
+
+export const LOCKED_LOCATION_MSG = "המיקום הזה כבר נספר — סרוק את ה-QR של המיקום כדי להוסיף";

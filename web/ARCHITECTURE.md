@@ -86,6 +86,19 @@ Import: first sheet `מקט`, `ברקוד` required (`תאור`, `מיקום` op
 - Admin toggles the mode in the panel. An area may define `locationPrefixes`; when a worker
   scans a shelf QR outside their area's prefixes, show a warning (allow override).
 
+## Finished-location lock (worker)
+- A location is **finished** for a worker once they have a count there and it is not their active location
+  (`finishedLocations` in `worker/logic.ts`; compared trimmed + upper-case). Workers' `Counting` runs with `lockFinished`;
+  the admin's "ספירה" tab does not, so admin views are unchanged.
+- "המיקומים שלי" lists finished locations only as "✓ נספר" (no items, nothing to tap). Typing a finished location —
+  in the manual field or the scanner's manual fallback — is refused: "המיקום הזה כבר נספר — סרוק את ה-QR של המיקום כדי להוסיף".
+- Scanning the location's QR (live or from a photo) reopens it **add-only**: earlier counts stay hidden (no list, no
+  "כבר נספר" figure, no edit/delete); a new quantity of a row already counted is added to it (`addQuantity` in
+  `lib/counts.ts`); the screen shows only what was added on this visit (kept in localStorage `revisitLocation:*`).
+- This is a **UI-level lock**. Rules cannot enforce it cheaply: "finished" is not stored on the server, the unlock
+  (a QR scan) happens only on the phone, and workers may read counts by location/area/uid for the live lists,
+  `PendingWrites` and the area total.
+
 ## Security rules (summary — `web/firestore.rules`)
 - `isAdmin()` = uid in `config/admins.uids`. `config/admins` write: only `owner` (who must stay in
   `uids` and cannot change); legacy doc without `owner`: an admin may set owner to themselves.

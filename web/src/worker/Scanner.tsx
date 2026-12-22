@@ -14,7 +14,8 @@ interface Props {
   mode: ScanMode;
   /** Product mode: the shelf label just scanned, so 2D codes shaped like it are not taken as products. */
   currentLocation?: string | null;
-  onResult: (value: string) => void;
+  /** typed: the value came from the manual fallback field, not from a decoded code (no proof of being at the shelf) */
+  onResult: (value: string, typed?: boolean) => void;
   onClose: () => void;
 }
 
@@ -326,7 +327,7 @@ export default function Scanner({ title, mode, currentLocation, onResult, onClos
         {error && (
           <>
             <input className="w-input-ltr" value={manual} onChange={(e) => setManual(e.target.value)} placeholder="קוד" />
-            <Button disabled={!manual.trim()} onClick={() => onResult(manual.trim())}>אישור</Button>
+            <Button disabled={!manual.trim()} onClick={() => onResult(manual.trim(), true)}>אישור</Button>
           </>
         )}
         <input
