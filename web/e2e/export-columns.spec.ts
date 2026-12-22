@@ -1,0 +1,57 @@
+import { readFileSync } from "node:fs";
+import { expect, test } from "@playwright/test";
+import * as XLSX from "xlsx";
+import { adminLogin, adminTab, closeScanner, enterBarcode, newUser, readyWorker, saveUnits, seedBase, setLocation } from "./helpers";
+
+// Export columns for every quantity type, counted through the real UI and read back from the downloaded file:
+// סוג כמות | תכולת אריזה | כמות אריזות | יחידות בודדות | כמות יחידות (סה"כ).
+test("exported Excel has package content / package count / loose units / total for units, packages and mixed", async ({ browser }) => {
+  await seedBase({ areas: ["מחסן א"] });
+  const admin = await newUser(browser), w = await newUser(browser);
+  await adminLogin(admin.page);
+  await readyWorker(w.page, "רוני");
+  await setLocation(w.page, "A-1");
+
+  // units: 12
+  await enterBarcode(w.page, "7290000000011");
+  await saveUnits(w.page, "12");
+  // packages: 6 x 4 = 24
+  await enterBarcode(w.page, "7290000000028");
+  await w.page.getByRole("button", { name: "אריזות", exact: true }).click();
+  await w.page.getByLabel("תכולת חבילה (יחידות)").fill("6");
+  await w.page.getByLabel("כמות חבילות").fill("4");
+  await w.page.getByRole("button", { name: "שמור והמשך" }).click();
+  await closeScanner(w.page);
+  // mixed: 10 x 3 + 5 = 35
+  await enterBarcode(w.page, "7290000000035");
+  await w.page.getByRole("button", { name: "מעורב", exact: true }).click();
+  await w.page.getByLabel("תכולת חבילה (יחידות)").fill("10");
+  await w.page.getByLabel("כמות חבילות").fill("3");
+  await w.page.getByLabel("יחידות בודדות").fill("5");
+  await w.page.getByRole("button", { name: "שמור והמשך" }).click();
+  await closeScanner(w.page);
+  await expect(w.page.getByText(/0003 · 35 יח'/)).toBeVisible();
+
+  await adminTab(admin.page, "ייצוא");
+  const files: { name: string; path: string }[] = [];
+  admin.page.on("download", async (d) => { files.push({ name: d.suggestedFilename(), path: (await d.path())! }); });
+  await admin.page.getByRole("button", { name: "הורד קבצי ספירה" }).click();
+  await expect.poll(() => files.length).toBe(2);
+  const loc = files.find((f) => f.name.endsWith("_original_locations_quantities.xlsx"))!;
+
+  const wb = XLSX.read(readFileSync(loc.path));
+  const aoa = XLSX.utils.sheet_to_json<string[]>(wb.Sheets["Sheet1"], { header: 1, raw: true, defval: "" });
+  expect(aoa[0]).toEqual(["מקט", "תאור", "ברקוד", "מיקום", "סוג כמות", "תכולת אריזה", "כמות אריזות", "יחידות בודדות", "כמות יחידות", "נספר בתאריך"]);
+  const bySku = Object.fromEntries(aoa.slice(1).map((r) => [r[0], r.slice(4, 9)]));
+  expect(bySku["1001"]).toEqual(["יחידות", "0", "0", "12", "12"]);
+  expect(bySku["1002"]).toEqual(["אריזות", "6", "4", "0", "24"]);
+  expect(bySku["0003"]).toEqual(["מעורב", "10", "3", "5", "35"]);
+  // total column always = content*packages + loose
+  for (const r of aoa.slice(1)) {
+    const [type, content, pk, loose, total] = r.slice(4, 9).map((x, i) => (i === 0 ? x : Number(x)));
+    expect(total, String(r[0])).toBe(type === "יחידות" ? loose : (content as number) * (pk as number) + (type === "מעורב" ? (loose as number) : 0));
+  }
+  const sum = XLSX.utils.sheet_to_json<Record<string, string>>(wb.Sheets["סיכום"], { raw: false });
+  expect(sum.find((r) => r["מקט"] === "0003" && r["מיקום"] === "סה״כ")?.["סה״כ יחידות"]).toBe("35");
+  await admin.ctx.close(); await w.ctx.close();
+});
