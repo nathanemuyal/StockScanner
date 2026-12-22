@@ -122,6 +122,31 @@ test.describe("worker counting", () => {
     await ctx.close();
   });
 
+  test("a finished location is locked: no list of its items, typing it again is refused", async ({ browser }) => {
+    await seedBase({ areas: ["מחסן א"] });
+    const { ctx, page } = await newUser(browser);
+    await readyWorker(page, "שירה");
+    await setLocation(page, "A-7");
+    await enterBarcode(page, "7290000000011");
+    await saveUnits(page, "4");
+    await page.getByRole("button", { name: "סיים מיקום" }).click();
+    // the location list shows only a done mark, no counted items and nothing to tap
+    await expect(page.locator("li", { hasText: "A-7" }).getByText("✓ נספר")).toBeVisible();
+    await expect(page.locator("li", { hasText: "A-7" }).getByRole("button")).toHaveCount(0);
+    await expect(page.getByText("מקט אחד")).toHaveCount(0);
+    // typing it (any case) does not reopen it
+    await page.getByPlaceholder("או הקלד מיקום").fill("a-7");
+    await page.getByRole("button", { name: "אישור" }).click();
+    await expect(page.getByText("המיקום הזה כבר נספר — סרוק את ה-QR של המיקום כדי להוסיף")).toBeVisible();
+    await expect(page.getByText("מיקום פעיל")).toHaveCount(0);
+    // a reload does not reopen it either
+    await page.reload();
+    await expect(page.getByText("מיקום פעיל")).toHaveCount(0);
+    // a new location still opens normally
+    await setLocation(page, "A-8");
+    await ctx.close();
+  });
+
   test("unknown barcode goes to admin, who links it to a product", async ({ browser }) => {
     await seedBase({ areas: ["מחסן א"] });
     const admin = await newUser(browser), w = await newUser(browser);

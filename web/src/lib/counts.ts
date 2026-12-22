@@ -1,6 +1,6 @@
 import { serverTimestamp } from "firebase/firestore";
 import type { CountDoc, QuantityType } from "../types";
-import { TYPE_UNITS } from "./quantity";
+import { TYPE_MIXED, TYPE_PACKAGE, TYPE_UNITS, normalizeType } from "./quantity";
 
 /**
  * Deterministic count document id. Android keeps one row per (מקט, מיקום, ברקוד);
@@ -30,3 +30,25 @@ export function unitsQuantity(quantity: number, type: QuantityType = TYPE_UNITS)
 
 /** Partial update used by the admin count edit. */
 export const unitsPatch = (quantity: number) => ({ ...unitsQuantity(quantity), updatedAt: serverTimestamp() });
+
+/**
+ * Add a new count on top of an earlier one of the same row (a worker back at a finished location adds, without
+ * seeing the old figure). Same package content keeps the breakdown (packages + loose units); otherwise units.
+ */
+export function addQuantity(prev: CountQuantity, add: CountQuantity): CountQuantity {
+  const total = (prev.quantity || 0) + (add.quantity || 0);
+  const isUnits = (q: CountQuantity) => normalizeType(q.quantityType) === TYPE_UNITS;
+  if (isUnits(prev) && isUnits(add)) return unitsQuantity(total);
+  const content = !isUnits(prev) ? prev.packageContent : add.packageContent;
+  const sameContent = (isUnits(prev) || prev.packageContent === content) && (isUnits(add) || add.packageContent === content);
+  if (!content || !sameContent) return unitsQuantity(total);
+  const part = (q: CountQuantity) => isUnits(q)
+    ? { pkgs: 0, loose: q.quantity || 0 }
+    : { pkgs: q.packageCount || 0, loose: q.quantity - content * (q.packageCount || 0) };
+  const a = part(prev), b = part(add);
+  const packageCount = a.pkgs + b.pkgs, looseUnits = a.loose + b.loose;
+  return {
+    quantityType: looseUnits > 0 ? TYPE_MIXED : TYPE_PACKAGE,
+    packageContent: content, packageCount, looseUnits, quantity: content * packageCount + looseUnits,
+  };
+}

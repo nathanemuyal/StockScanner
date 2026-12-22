@@ -60,7 +60,7 @@ export default function WorkerHome() {
     <>
       {banner}
       <PendingWrites uid={me.uid} />
-      <Counting me={me} area={null} />
+      <Counting me={me} area={null} lockFinished />
     </>
   );
 }
