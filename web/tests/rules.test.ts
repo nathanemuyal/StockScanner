@@ -186,10 +186,27 @@ describe("unknown barcodes", () => {
     }
     await assertSucceeds(setDoc(doc(as("admin"), "barcodeAliases/123"), { sku: "Z", createdAt: serverTimestamp() }));
   });
-  it("nobody creates new מקטים: extraProducts is read-only, even for the admin", async () => {
-    await assertFails(setDoc(doc(as("admin"), "extraProducts/NEW"), { sku: "NEW", barcode: "1", description: "", location: "", extra: {} }));
-    await assertFails(setDoc(doc(as("admin"), "extraProducts/X1"), { sku: "X1", barcode: "2", description: "", location: "", extra: {} }));
+  const manual = (sku: string, by = "admin", more: Record<string, unknown> = {}) => ({
+    sku, barcode: "1", description: "מוצר", location: "", extra: {}, manual: true, createdBy: by, createdAt: serverTimestamp(), ...more,
+  });
+  it("owner adds a manual מקט; a worker cannot", async () => {
+    await assertSucceeds(setDoc(doc(as("admin"), "extraProducts/NEW"), manual("NEW", "admin", { barcodes: [{ barcode: "2", role: "בודד", content: 0, seq: 0 }] })));
+    await assertFails(setDoc(doc(as("w1"), "extraProducts/W"), manual("W", "w1")));
+    await assertFails(setDoc(doc(as("p1"), "extraProducts/W"), manual("W", "p1")));
+  });
+  it("manual מקט must be marked manual, match its id, be by the writer and carry only known fields", async () => {
+    await assertFails(setDoc(doc(as("admin"), "extraProducts/N1"), { sku: "N1", barcode: "1", description: "", location: "", extra: {} }));
+    await assertFails(setDoc(doc(as("admin"), "extraProducts/N2"), manual("OTHER")));
+    await assertFails(setDoc(doc(as("admin"), "extraProducts/N3"), manual("N3", "w1")));
+    await assertFails(setDoc(doc(as("admin"), "extraProducts/N4"), manual("N4", "admin", { evil: 1 })));
+  });
+  it("an existing מקט is never overwritten; legacy docs stay immutable", async () => {
+    await assertFails(setDoc(doc(as("admin"), "extraProducts/X1"), manual("X1")));
     await assertFails(deleteDoc(doc(as("admin"), "extraProducts/X1")));
+    await assertSucceeds(setDoc(doc(as("admin"), "extraProducts/M1"), manual("M1")));
+    await assertFails(setDoc(doc(as("admin"), "extraProducts/M1"), manual("M1", "admin", { description: "x" })));
+    await assertFails(deleteDoc(doc(as("w1"), "extraProducts/M1")));
+    await assertSucceeds(deleteDoc(doc(as("admin"), "extraProducts/M1")));
   });
 });
 
@@ -219,6 +236,9 @@ describe("co-admins", () => {
     await assertFails(setDoc(doc(as("co"), "catalog/0"), { idx: 0, version: 2, products: [] }));
     await assertFails(deleteDoc(doc(as("co"), "catalog/0")));
     await assertSucceeds(setDoc(doc(as("admin"), "catalog/0"), { idx: 0, version: 2, products: [] }));
+    const m = (by: string) => ({ sku: "C9", barcode: "", description: "", location: "", extra: {}, manual: true, createdBy: by });
+    await assertFails(setDoc(doc(as("co"), "extraProducts/C9"), m("co")));
+    await assertSucceeds(setDoc(doc(as("admin"), "extraProducts/C9"), m("admin")));
   });
   it("co-admin has full panel rights otherwise", async () => {
     const db = as("co");

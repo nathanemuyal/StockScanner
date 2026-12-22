@@ -183,18 +183,30 @@ export default function Counting({ me, area, onRelease, canDefine, lockFinished 
 
   const pick = (p: Product, code = p.barcode) => { setProduct(p); setBarcode(code); setNotFound(null); setMode("qty"); };
 
-  const onBarcode = (code: string) => {
+  /** Count the code if this catalog knows it; false when it does not. */
+  const tryPick = (cat: Catalog | null, code: string): boolean => {
+    if (!cat) return false;
     // the same code in another spelling (UPC-A as 13 digits, a "]C1" prefix, zeros lost in Excel) counts under the
     // catalog's own spelling
-    const hit = catalog ? findCatalogCode(catalog, code) : null;
-    const byCode = hit ? catalog?.byBarcode.get(hit) : undefined;
-    if (hit && byCode) return pick(byCode, hit);
+    const hit = findCatalogCode(cat, code);
+    const byCode = hit ? cat.byBarcode.get(hit) : undefined;
+    if (hit && byCode) { pick(byCode, hit); return true; }
     // not a barcode but a מקט: find the product, count under its primary barcode
-    const bySku = catalog?.bySku.get(code);
-    if (bySku) return pick(bySku);
+    const bySku = cat.bySku.get(code);
+    if (bySku) { pick(bySku); return true; }
+    return false;
+  };
+
+  const onBarcode = (code: string) => {
+    if (tryPick(catalog, code)) return;
     setMode("idle");
-    // unknown code: a worker sends it to the admin, the admin links it to a מקט himself (no guessing from similar codes)
-    setNotFound(code);
+    // the owner may have added this מקט by hand (or linked this barcode) since the catalog was loaded: re-read the
+    // admin additions once (the Excel chunks stay cached) before calling the code unknown
+    loadCatalog()
+      .then((fresh) => { setCatalog(fresh); return tryPick(fresh, code); })
+      .catch(() => false)
+      // unknown code: a worker sends it to the admin, the admin links it to a מקט himself (no guessing from similar codes)
+      .then((found) => { if (!found) setNotFound(code); });
   };
 
   const results = useMemo(() => {

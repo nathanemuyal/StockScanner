@@ -1,4 +1,4 @@
-import { collection, doc, getDocs, getDoc, getDocFromCache, getDocsFromCache, query, where, writeBatch, serverTimestamp } from "firebase/firestore";
+import { collection, deleteDoc, doc, getDocs, getDoc, setDoc, getDocFromCache, getDocsFromCache, query, where, writeBatch, serverTimestamp } from "firebase/firestore";
 import { db } from "../firebase";
 import type { ExtraProductDoc } from "../types";
 import type { BarcodeInfo, CatalogChunk, Product, SettingsConfig } from "../types";
@@ -109,7 +109,11 @@ export function applyOverlay(base: Catalog, aliases: [string, string][], extras:
     if (p) byBarcode.set(barcode, p);
     barcodeRows.push({ barcode, sku, role: "בודד", content: 0 });
   };
-  for (const e of fresh) { bySku.set(e.sku, e); add(e.barcode, e.sku); }
+  for (const e of fresh) {
+    bySku.set(e.sku, e);
+    add(e.barcode, e.sku);
+    for (const b of e.barcodes ?? []) add(b.barcode, e.sku);
+  }
   for (const [barcode, sku] of aliases) add(barcode, sku);
   return { version: base.version, list, byBarcode, bySku, info, barcodeRows };
 }
@@ -125,12 +129,34 @@ async function loadOverlay(): Promise<{ aliases: [string, string][]; extras: Pro
     .flatMap((d) => { const sku = (d.data() as { sku?: string }).sku; return sku ? [[d.id, sku] as [string, string]] : []; });
   const extras = e.map((d) => {
     const x = d.data() as Partial<ExtraProductDoc>;
-    return { sku: x.sku ?? d.id, barcode: x.barcode ?? "", description: x.description ?? "", location: x.location ?? "", extra: x.extra ?? {} } as Product;
+    const p: Product = { sku: x.sku ?? d.id, barcode: x.barcode ?? "", description: x.description ?? "", location: x.location ?? "", extra: x.extra ?? {} };
+    if (x.barcodes?.length) p.barcodes = x.barcodes;
+    if (x.manual) p.manual = true;
+    return p;
   });
   return { aliases, extras };
 }
 
 let cache: Catalog | null = null;
+
+/**
+ * Owner: add a מקט missing from the Excel by hand (validate it first with `validateManualSku`). It lives in
+ * extraProducts, next to the chunked catalog, so re-importing the Excel keeps it; the rules allow only creating a new
+ * doc (never overwriting) and only by the owner.
+ */
+export async function addManualProduct(p: Product, uid: string): Promise<void> {
+  const data: Record<string, unknown> = {
+    sku: p.sku, barcode: p.barcode, description: p.description, location: p.location, extra: {},
+    manual: true, createdBy: uid, createdAt: serverTimestamp(),
+  };
+  if (p.barcodes?.length) data.barcodes = p.barcodes;
+  await setDoc(doc(db, "extraProducts", p.sku), data);
+}
+
+/** Owner: remove a מקט added by hand (counts already made for it are kept). */
+export async function deleteManualProduct(sku: string): Promise<void> {
+  await deleteDoc(doc(db, "extraProducts", sku));
+}
 
 /** Load all chunks of the current catalog version; cached in memory per version. */
 export async function loadCatalog(force = false): Promise<Catalog> {

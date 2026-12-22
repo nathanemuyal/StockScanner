@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { computeStats, generateJoinToken, lastCounts, parsePrefixes, searchCounts, sortUsers, uncountedProducts, workerCountsFilter } from "../src/admin/logic";
+import { applyOverlay, indexCatalog } from "../src/lib/catalog";
+import { computeStats, generateJoinToken, lastCounts, parseBarcodeList, parsePrefixes, validateManualSku, searchCounts, sortUsers, uncountedProducts, workerCountsFilter } from "../src/admin/logic";
 import type { CountDoc, UserDoc } from "../src/types";
 
 const ts = (ms: number) => ({ toMillis: () => ms, toDate: () => new Date(ms) }) as never;
@@ -71,5 +72,38 @@ describe("workerCountsFilter", () => {
     expect(workerCountsFilter(rows, "u1", "", "729")).toHaveLength(1);
     expect(workerCountsFilter(rows, "u1", "B-2", "נייר")).toHaveLength(0);
     expect(workerCountsFilter(rows, "u2", "", "").every((r) => r.uid === "u2")).toBe(true);
+  });
+});
+
+describe("validateManualSku", () => {
+  const prod = (sku: string, barcode: string) => ({ sku, barcode, description: sku, location: "", extra: {} });
+  const cat = applyOverlay(indexCatalog([prod("0003", "012345678905"), prod("2", "222")]), [["333", "2"]], []);
+  const v = (sku: string, barcodes = "", description = "") => validateManualSku(cat, { sku, description, location: "", barcodes });
+
+  it("builds a product with the Excel fields, keeps leading zeros, first barcode = primary", () => {
+    const r = validateManualSku(cat, { sku: " 0077 ", description: " חלב ", location: " A-1 ", barcodes: "444, 445 444\n446" });
+    expect(r).toEqual({ ok: true, product: {
+      sku: "0077", barcode: "444", description: "חלב", location: "A-1", extra: {}, manual: true,
+      barcodes: [{ barcode: "445", role: "בודד", content: 0, seq: 0 }, { barcode: "446", role: "בודד", content: 0, seq: 1 }],
+    } });
+  });
+  it("barcodes are optional", () => {
+    const r = v("9");
+    expect(r.ok && r.product.barcode).toBe("");
+    expect(r.ok && r.product.barcodes).toBeUndefined();
+  });
+  it("refuses an empty מקט, a slash and a duplicate מקט", () => {
+    expect(v("  ")).toEqual({ ok: false, error: "יש להזין מקט" });
+    expect(v("a/b").ok).toBe(false);
+    expect(v("0003")).toEqual({ ok: false, error: "המקט 0003 כבר קיים בקטלוג" });
+  });
+  it("refuses a barcode that belongs to another מקט, an alias too, and the same code in another spelling", () => {
+    expect(v("9", "222")).toEqual({ ok: false, error: "הברקוד 222 כבר משויך למקט 2" });
+    expect(v("9", "555, 333")).toEqual({ ok: false, error: "הברקוד 333 כבר משויך למקט 2" });
+    expect(v("9", "0012345678905")).toMatchObject({ ok: false, error: expect.stringContaining("למקט 0003") });
+  });
+  it("parseBarcodeList splits on commas, spaces and new lines and drops duplicates", () => {
+    expect(parseBarcodeList(" 1,2;3\n1  ")).toEqual(["1", "2", "3"]);
+    expect(parseBarcodeList("")).toEqual([]);
   });
 });

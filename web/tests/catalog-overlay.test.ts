@@ -71,3 +71,29 @@ describe("defineBarcode (admin ties an unknown scan to a catalog מקט)", () =>
     expect(defineBarcode(base, "111", "2")).toMatchObject({ ok: false });
   });
 });
+
+describe("manual מקטים (owner adds a product missing from the Excel)", () => {
+  const base = indexCatalog([p("0003", "111", "חלב"), p("2", "222")]);
+  const manual: Product = { ...p("0099", "555", "ידני"), manual: true, barcodes: [{ barcode: "556", role: "בודד", content: 0, seq: 0 }] };
+
+  it("found by its primary and extra barcodes and by מקט, like an imported one", () => {
+    const c = applyOverlay(base, [], [manual]);
+    expect(c.byBarcode.get("555")?.sku).toBe("0099");
+    expect(c.byBarcode.get("556")?.sku).toBe("0099");
+    expect(c.bySku.get("0099")?.manual).toBe(true);
+    expect(c.barcodeRows.filter((r) => r.sku === "0099").map((r) => r.barcode)).toEqual(["555", "556"]);
+  });
+  it("an unknown barcode can be linked to it (alias) like to any catalog מקט", () => {
+    const r = defineBarcode(applyOverlay(base, [], [manual]), "777", "0099");
+    expect(r.ok && r.catalog.byBarcode.get("777")?.sku).toBe("0099");
+  });
+  it("a re-imported Excel keeps it; when the Excel has the same מקט, the Excel row wins", () => {
+    const reimport = indexCatalog([p("2", "222")], 2);
+    expect(applyOverlay(reimport, [], [manual]).bySku.get("0099")?.description).toBe("ידני");
+    const withIt = indexCatalog([p("0099", "900", "מהאקסל")], 3);
+    const c = applyOverlay(withIt, [], [manual]);
+    expect(c.bySku.get("0099")?.description).toBe("מהאקסל");
+    expect(c.bySku.get("0099")?.manual).toBeUndefined();
+    expect(c.list).toHaveLength(1);
+  });
+});
