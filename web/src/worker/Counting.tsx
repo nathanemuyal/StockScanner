@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { collection, deleteDoc, doc, onSnapshot, query, serverTimestamp, setDoc, where } from "firebase/firestore";
 import { db } from "../firebase";
 import type { Area, CountDoc, Product, UnknownItem, UserDoc } from "../types";
-import { aliasData, aliasRef, defineBarcode, loadCatalog, type Catalog } from "../lib/catalog";
+import { aliasData, aliasRef, defineBarcode, loadCatalog, refreshCatalog, type Catalog } from "../lib/catalog";
 import { findCatalogCode } from "../lib/codeMatch";
 import { locationInArea } from "../lib/areas";
 import { compressPhoto } from "../lib/photo";
@@ -66,7 +66,6 @@ export default function Counting({ me, area, onRelease, canDefine, lockFinished 
   const [barcode, setBarcode] = useState(""); // the code actually scanned: the row is keyed by it, like Android
   const [counts, setCounts] = useState<(CountDoc & { id: string })[]>([]);
   const [countsFor, setCountsFor] = useState<string | null>(null); // location the loaded `counts` belong to
-  const [areaTotal, setAreaTotal] = useState(0);
   const [msg, setMsg] = useState<string | null>(null);
   const [notFound, setNotFound] = useState<string | null>(null);
   /** the worker found no barcode on the product: the photo form is open */
@@ -97,14 +96,11 @@ export default function Counting({ me, area, onRelease, canDefine, lockFinished 
   }, [location]);
 
   useEffect(() => {
-    return onSnapshot(query(collection(db, "counts"), where("areaId", "==", me.areaId ?? null)),
-      (s) => setAreaTotal(new Set(s.docs.map((d) => d.data().sku)).size), () => undefined);
-  }, [me.areaId]);
-
-  useEffect(() => {
     return onSnapshot(query(collection(db, "unknownItems"), where("uid", "==", me.uid), where("status", "==", "open")),
       (s) => setOpenUnknown(s.docs.map((d) => d.data() as UnknownItem)), () => undefined);
   }, [me.uid]);
+  // Every listener here costs one Firestore read per matching change on every phone, out of 50,000 free a day: listen
+  // only to this worker's own rows and to the open shelf, never to the whole team's counts.
   // every location this worker has counted in, newest first (workers: finished ones are locked)
   const [myCounts, setMyCounts] = useState<CountDoc[]>([]);
   const [myCountsReady, setMyCountsReady] = useState(false);
@@ -112,6 +108,7 @@ export default function Counting({ me, area, onRelease, canDefine, lockFinished 
     return onSnapshot(query(collection(db, "counts"), where("uid", "==", me.uid)),
       (s) => { setMyCounts(s.docs.map((d) => d.data() as CountDoc)); setMyCountsReady(true); }, () => undefined);
   }, [me.uid]);
+  const mySkus = useMemo(() => new Set(myCounts.map((c) => c.sku)).size, [myCounts]);
   const finished = useMemo(() => finishedLocations(myCounts, location), [myCounts, location]);
   const myLocations = useMemo(() => {
     const m = new Map<string, { location: string; skus: Set<string>; last: number }>();
@@ -202,8 +199,8 @@ export default function Counting({ me, area, onRelease, canDefine, lockFinished 
     if (tryPick(catalog, code)) return;
     setMode("idle");
     // the owner may have added this מקט by hand (or linked this barcode) since the catalog was loaded: re-read the
-    // admin additions once (the Excel chunks stay cached) before calling the code unknown
-    loadCatalog()
+    // additions made since then (the Excel chunks stay cached) before calling the code unknown
+    refreshCatalog()
       .then((fresh) => { setCatalog(fresh); return tryPick(fresh, code); })
       .catch(() => false)
       // unknown code: a worker sends it to the admin, the admin links it to a מקט himself (no guessing from similar codes)
@@ -263,7 +260,7 @@ export default function Counting({ me, area, onRelease, canDefine, lockFinished 
 
   return (
     <Screen title={area ? `אזור: ${area.name}` : "ספירה"} actions={header}>
-      <div className="card w-item"><span>👋 שלום <b>{me.name}</b></span><span className="badge approved">נספרו {areaTotal}</span></div>
+      <div className="card w-item"><span>👋 שלום <b>{me.name}</b></span><span className="badge approved">ספרת {mySkus} מקטים</span></div>
 
       {locked && (
         <Notice kind="warning">

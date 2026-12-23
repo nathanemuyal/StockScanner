@@ -1,4 +1,4 @@
-import { collection, deleteDoc, doc, getDocs, getDoc, setDoc, getDocFromCache, getDocsFromCache, query, where, writeBatch, serverTimestamp, type Query } from "firebase/firestore";
+import { collection, deleteDoc, doc, getDocs, getDoc, setDoc, getDocFromCache, getDocsFromCache, query, where, writeBatch, serverTimestamp, type Query, type QueryDocumentSnapshot, type Timestamp } from "firebase/firestore";
 import { db } from "../firebase";
 import type { ExtraProductDoc } from "../types";
 import type { BarcodeInfo, CatalogChunk, Product, SettingsConfig } from "../types";
@@ -135,12 +135,27 @@ export function applyOverlay(base: Catalog, aliases: [string, string][], extras:
   return { version: base.version, list, byBarcode, bySku, info, barcodeRows };
 }
 
-async function loadOverlay(): Promise<{ aliases: [string, string][]; extras: Product[] }> {
-  const read = async (name: string) => {
-    const ref = collection(db, name);
-    try { return (await getDocs(ref)).docs; } catch { try { return (await getDocsFromCache(ref)).docs; } catch { return []; } }
-  };
-  const [a, e] = await Promise.all([read("barcodeAliases"), read("extraProducts")]);
+/** Admin additions read so far, by doc id: a refresh asks the server only for newer ones instead of re-reading them all. */
+const overlayDocs: Record<"barcodeAliases" | "extraProducts", Map<string, QueryDocumentSnapshot>> = {
+  barcodeAliases: new Map(), extraProducts: new Map(),
+};
+
+async function readOverlay(name: keyof typeof overlayDocs, onlyNew: boolean): Promise<QueryDocumentSnapshot[]> {
+  const known = overlayDocs[name];
+  const ref = collection(db, name);
+  const last = onlyNew
+    ? [...known.values()].map((d) => d.data().createdAt as Timestamp | null | undefined)
+      .reduce<Timestamp | null>((m, t) => (typeof t?.toMillis === "function" && (!m || t.toMillis() > m.toMillis()) ? t : m), null)
+    : null;
+  const q = last ? query(ref, where("createdAt", ">", last)) : ref;
+  const docs = await getDocs(q).catch(() => getDocsFromCache(q)).then((s) => s.docs, () => []);
+  if (!last) known.clear();
+  for (const d of docs) known.set(d.id, d);
+  return [...known.values()];
+}
+
+async function loadOverlay(onlyNew = false): Promise<{ aliases: [string, string][]; extras: Product[] }> {
+  const [a, e] = await Promise.all([readOverlay("barcodeAliases", onlyNew), readOverlay("extraProducts", onlyNew)]);
   const ts = (d: (typeof a)[number]) => (d.data() as { createdAt?: { toMillis(): number } }).createdAt?.toMillis?.() ?? Infinity;
   const aliases: [string, string][] = [...a].sort((x, y) => ts(x) - ts(y))
     .flatMap((d) => { const x = d.data() as { sku?: string; barcode?: string }; return x.sku ? [[x.barcode ?? d.id, x.sku] as [string, string]] : []; });
@@ -179,6 +194,13 @@ export async function deleteManualProduct(sku: string): Promise<void> {
 export async function loadCatalog(force = false): Promise<Catalog> {
   const base = await loadBaseCatalog(force);
   const { aliases, extras } = await loadOverlay();
+  return applyOverlay(base, aliases, extras);
+}
+
+/** After a scan that found nothing: pick up what the admin added since the last load (a couple of reads, not all of it). */
+export async function refreshCatalog(): Promise<Catalog> {
+  const base = await loadBaseCatalog(false);
+  const { aliases, extras } = await loadOverlay(true);
   return applyOverlay(base, aliases, extras);
 }
 

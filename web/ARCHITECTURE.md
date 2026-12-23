@@ -60,7 +60,7 @@ extraProducts/{sku}      { sku, barcode, description, location, extra, barcodes?
   belongs to a מקט (aliases and other spellings of the code included). Stored in `extraProducts/{sku}` with
   `manual: true`, outside the catalog chunks, so re-importing the Excel keeps them; if the new Excel has the same מקט
   the Excel row wins. Rules: create only (never overwrite) by the owner, delete only manual docs, no update.
-  A worker whose scan misses re-reads the admin additions once (`loadCatalog`, chunks stay cached) before reporting
+  A worker whose scan misses reads the admin additions made since the last load (`refreshCatalog`, chunks stay cached) before reporting
   the code as unknown, so a just-added מקט is found without reloading. When the admin counts
   (tab "ספירה") and scans an unknown code, it is linked to a catalog מקט right there and counted.
   `loadCatalog()` merges aliases/extraProducts over the chunked catalog;
