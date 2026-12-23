@@ -157,17 +157,16 @@ export async function enterBarcode(page: Page, code: string) {
   await page.getByPlaceholder("או הקלד ברקוד").fill(code);
   await page.getByRole("button", { name: "אישור" }).click();
 }
-/** After saving, the app opens the camera scanner automatically; close it. */
-export async function closeScanner(page: Page) {
-  const b = page.getByRole("button", { name: "סגור" });
-  try { await b.waitFor({ state: "visible", timeout: 4000 }); await b.click(); } catch { /* scanner not opened */ }
-  await expect(b).toBeHidden();
+/** After saving a product the camera must stay closed: the screen is back on the shelf, ready for the next action. */
+export async function expectNoScanner(page: Page) {
+  await expect(page.getByRole("button", { name: "סרוק מוצר" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "סגור" })).toHaveCount(0);
 }
 export async function saveUnits(page: Page, qty: string) {
   await page.getByLabel("כמות יחידות").fill(qty);
   await page.getByRole("button", { name: "שמור והמשך" }).click();
   await expect(page.getByText("נשמר")).toBeVisible();
-  await closeScanner(page);
+  await expectNoScanner(page);
 }
 
 /** Approve a worker straight through Firestore (fast path for specs that are not about approval). */

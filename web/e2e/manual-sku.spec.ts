@@ -36,7 +36,7 @@ test.describe("manual מקט (owner adds a product missing from the Excel)", () 
     await enterBarcode(w.page, "7290000000102");
     await expect(w.page.getByText("קפה טורקי")).toBeVisible();
     await saveUnits(w.page, "3");
-    expect(await countsByLoc()).toContainEqual(expect.objectContaining({ sku: "02001", barcode: "7290000000102", quantity: 3 }));
+    await expect.poll(countsByLoc).toContainEqual(expect.objectContaining({ sku: "02001", barcode: "7290000000102", quantity: 3 }));
 
     // a new Excel import keeps the manual מקט
     await admin.page.locator('input[type="file"]').setInputFiles({
