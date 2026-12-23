@@ -43,14 +43,14 @@ service cloud.firestore {
     function validCount(d) {
       return d.keys().hasOnly(["sku", "barcode", "description", "location", "areaId", "uid", "userName",
           "quantityType", "packageContent", "packageCount", "looseUnits", "quantity", "createdAt", "updatedAt"])
-        && str(d.sku, 64) && str(d.barcode, 64) && str(d.description, 300) && str(d.location, 64) && str(d.userName, 100)
+        && str(d.sku, 64) && str(d.barcode, 500) && str(d.description, 300) && str(d.location, 64) && str(d.userName, 100)
         && d.quantityType in ["יחידות", "אריזות", "מעורב"]
         && num(d.packageContent, 1000000) && num(d.packageCount, 1000000) && num(d.looseUnits, 1000000)
         && num(d.quantity, 10000000);
     }
     function validUnknown(d) {
       return d.keys().hasOnly(["barcode", "photo", "description", "quantity", "location", "areaId", "uid", "userName", "status", "createdAt"])
-        && str(d.barcode, 64) && str(d.description, 300) && str(d.location, 64) && str(d.userName, 100)
+        && str(d.barcode, 500) && str(d.description, 300) && str(d.location, 64) && str(d.userName, 100)
         // photo: a JPEG data URL (≤ MAX_PHOTO_CHARS in src/lib/photo.ts); without a barcode the photo is the whole request
         && (!("photo" in d) || (str(d.photo, 200000) && d.photo.matches("^data:image/jpeg;base64,.*")))
         && (d.barcode.size() > 0 || "photo" in d)

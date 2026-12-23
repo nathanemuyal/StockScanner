@@ -427,7 +427,7 @@ describe("security hardening", () => {
   it("worker unknown item must be well-formed", async () => {
     const ok = { barcode: "123", description: "d", quantity: 2, location: "A-1", areaId: "a1", uid: "w1", userName: "w", status: "open", createdAt: serverTimestamp() };
     await assertFails(setDoc(doc(as("w1"), "unknownItems/u1"), { ...ok, quantity: 0 }));
-    await assertFails(setDoc(doc(as("w1"), "unknownItems/u2"), { ...ok, barcode: "9".repeat(65) }));
+    await assertFails(setDoc(doc(as("w1"), "unknownItems/u2"), { ...ok, barcode: "9".repeat(501) }));
     await assertFails(setDoc(doc(as("w1"), "unknownItems/u3"), { ...ok, note: "x" }));
     await assertSucceeds(setDoc(doc(as("w1"), "unknownItems/u4"), ok));
   });

@@ -2,6 +2,9 @@ import { serverTimestamp } from "firebase/firestore";
 import type { CountDoc, QuantityType } from "../types";
 import { TYPE_MIXED, TYPE_PACKAGE, TYPE_UNITS, normalizeType } from "./quantity";
 
+/** The one spelling of a shelf name: typed "a-1 " and scanned "A-1" are the same shelf. Counts are stored with it. */
+export const normLocation = (s: string) => s.trim().toUpperCase();
+
 /**
  * Deterministic count document id. Android keeps one row per (מקט, מיקום, ברקוד);
  * a package barcode and a unit barcode on one shelf are separate rows.

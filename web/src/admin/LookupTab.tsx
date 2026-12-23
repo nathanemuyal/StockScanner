@@ -3,6 +3,7 @@ import { loadCatalog, type Catalog } from "../lib/catalog";
 import Button from "../ui/Button";
 import { Notice } from "../ui/Notice";
 import Scanner from "../worker/Scanner";
+import { normLocation } from "../lib/counts";
 import { useCounts } from "./hooks";
 import { fmtTime, type CountRow } from "./logic";
 import { findSkus, shelfContents, shelfList, skuSummary } from "./lookup";
@@ -21,7 +22,7 @@ export default function LookupTab() {
   const [scan, setScan] = useState(false);
 
   const shelves = useMemo(() => shelfList(counts), [counts]);
-  const openShelf = (loc: string) => { setMode("shelf"); setShelf(loc); setShelfQ(loc); };
+  const openShelf = (raw: string) => { const loc = normLocation(raw); setMode("shelf"); setShelf(loc); setShelfQ(loc); };
   const openSku = (s: string) => { setMode("sku"); setSku(s); setSkuQ(s); };
 
   function onScan(v: string) {
@@ -87,7 +88,7 @@ function ShelfView({ counts, shelves, q, setQ, shelf, openShelf, openSku, onScan
   openShelf: (l: string) => void; openSku: (s: string) => void; onScan: () => void;
 }) {
   const t = q.trim();
-  const exact = shelf ?? shelves.find((s) => s.location === t)?.location ?? null;
+  const exact = shelf ?? shelves.find((s) => s.location === normLocation(t))?.location ?? null;
   const data = useMemo(() => (exact ? shelfContents(counts, exact) : null), [counts, exact]);
   const low = t.toLowerCase();
   const filtered = exact ? [] : shelves.filter((s) => s.location.toLowerCase().includes(low));

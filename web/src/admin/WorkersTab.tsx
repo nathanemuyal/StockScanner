@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { arrayRemove, arrayUnion, deleteField, doc, onSnapshot, serverTimestamp, updateDoc, writeBatch } from "firebase/firestore";
+import { arrayRemove, arrayUnion, deleteField, doc, onSnapshot, serverTimestamp, updateDoc, writeBatch, type WriteBatch } from "firebase/firestore";
 import { auth, db } from "../firebase";
 import Button from "../ui/Button";
 import { Notice } from "../ui/Notice";
@@ -32,8 +32,16 @@ export default function WorkersTab() {
     uids: arrayRemove(u.uid), [`members.${u.uid}`]: deleteField(),
   }));
 
+  // The admin list is separate from the worker list: blocking or deleting a promoted worker must also take them off
+  // config/admins (owner only, by the rules), in the same batch, or they would keep full admin access.
+  const isAdminUid = (u: UserDoc) => adminUids.includes(u.uid);
+  const dropAdmin = (b: WriteBatch, u: UserDoc) => {
+    if (isAdminUid(u)) b.update(doc(db, "config", "admins"), { uids: arrayRemove(u.uid), [`members.${u.uid}`]: deleteField() });
+  };
+
   const setStatus = (u: UserDoc, status: UserStatus) => run(async () => {
     const b = writeBatch(db);
+    if (status === "blocked") dropAdmin(b, u);
     b.update(doc(db, "users", u.uid), { status });
     if (status === "blocked" && u.areaId) { b.update(doc(db, "users", u.uid), { areaId: null }); b.update(doc(db, "areas", u.areaId), { assignedUid: null }); }
     await b.commit();
@@ -50,9 +58,13 @@ export default function WorkersTab() {
   const remove = (u: UserDoc) => confirm(`למחוק את ${u.name}? הספירות שלו יישארו.`) && run(async () => {
     const b = writeBatch(db);
     if (u.areaId) b.update(doc(db, "areas", u.areaId), { assignedUid: null });
+    dropAdmin(b, u);
     b.delete(doc(db, "users", u.uid));
     await b.commit();
   });
+
+  /** a worker who is also an admin can be blocked or deleted only by the owner (and the owner never) */
+  const canRemove = (u: UserDoc) => !isAdminUid(u) || (isOwner && u.uid !== owner);
 
   const list = sortUsers(users);
   return (
@@ -77,14 +89,14 @@ export default function WorkersTab() {
                   <option value="">ללא אזור</option>
                   {areas.map((a) => <option key={a.id} value={a.id}>{a.name}{a.assignedUid && a.assignedUid !== u.uid ? " (תפוס)" : ""}</option>)}
                 </select>
-                <Button className="sm" variant="secondary" onClick={() => setStatus(u, "blocked")}>חסום</Button>
+                {canRemove(u) && <Button className="sm" variant="secondary" onClick={() => setStatus(u, "blocked")}>חסום</Button>}
               </>
             )}
             {u.status === "blocked" && <Button className="sm" variant="secondary" onClick={() => setStatus(u, "approved")}>בטל חסימה</Button>}
-            {isOwner && u.status === "approved" && u.uid !== owner && (adminUids.includes(u.uid)
+            {isOwner && u.uid !== owner && (isAdminUid(u)
               ? <Button className="sm" variant="secondary" onClick={() => removeAdmin(u)}>הסר ממנהלים</Button>
-              : <Button className="sm" variant="secondary" onClick={() => makeAdmin(u)}>הפוך למנהל</Button>)}
-            <Button className="sm" variant="danger" onClick={() => remove(u)}>מחק</Button>
+              : u.status === "approved" && <Button className="sm" variant="secondary" onClick={() => makeAdmin(u)}>הפוך למנהל</Button>)}
+            {canRemove(u) && <Button className="sm" variant="danger" onClick={() => remove(u)}>מחק</Button>}
           </div>
           {isOwner && <WorkerCounts user={u} counts={counts} />}
         </div>

@@ -51,10 +51,13 @@ export default function AdminApp() {
 
   useEffect(() => {
     if (gate !== "admin") return;
+    // taken off the admin list while the panel is open: close it
+    const lost = () => { setOwnerUid(null); setMsg("אין הרשאת מנהל"); setGate("out"); };
     return onSnapshot(doc(db, "config", "admins"), (d) => {
       const x = d.data() as { owner?: string; uids?: string[] } | undefined;
       setOwnerUid(x?.owner ?? x?.uids?.[0] ?? null); // legacy doc without owner: the first admin, like AdminsTab
-    }, () => setOwnerUid(null));
+      if (x?.uids && !x.uids.includes(auth.currentUser?.uid ?? "")) lost();
+    }, lost);
   }, [gate]);
   const isOwner = ownerUid !== null && auth.currentUser?.uid === ownerUid;
   const tabs = TABS.filter((t) => isOwner || !OWNER_ONLY.includes(t[0]));

@@ -46,7 +46,7 @@ counts/{countId}   { sku, barcode, description, location, areaId, uid, userName,
                      looseUnits, quantity, createdAt (first count = Android rowOrder), updatedAt }
 unknownItems/{id}  { barcode, description, quantity, location, areaId, uid, userName,
                      status: "open"|"linked"|"added"|"rejected", sku?, createdAt }
-barcodeAliases/{barcode} { sku, createdAt }                                  // admin only write
+barcodeAliases/{aliasId(barcode)} { barcode, sku, createdAt }                                  // admin only write
 extraProducts/{sku}      { sku, barcode, description, location, extra, barcodes?, manual, createdBy, createdAt }
                          // מקטים added by hand by the owner (catalog tab); older docs without `manual` are read-only
 ```
@@ -74,8 +74,9 @@ extraProducts/{sku}      { sku, barcode, description, location, extra, barcodes?
   `sku` (מקט) is ALWAYS a string — never lose leading zeros.
 - Catalog is chunked (not one doc per product) to stay far below the free-tier read quota:
   a worker loads all chunks once per `catalogVersion` and caches them (Firestore persistent
-  cache). Upload of a new Excel: write chunks with `version = old+1`, then bump
-  `config/settings.catalogVersion`/`catalogChunks`, then delete stale chunks.
+  cache). Upload of a new Excel: write chunks with `version = old+1` under new ids (`v{version}_{idx}`, never over the
+  chunks in use), then bump `config/settings.catalogVersion`/`catalogChunks`, then delete the old chunks. A load whose
+  chunk count does not match `catalogChunks` is refused rather than counted against.
 - `countId` = `${location}__${sku}__${barcode}` (lib/counts.ts, like Android's (sku, location, barcode) row; a package
   and a unit barcode on one shelf are two rows). Old `${location}__${sku}` docs are still read. A second worker
   counting the same row overwrites it (last-write-wins). Scanning a מקט instead of a barcode counts under the primary barcode.
