@@ -12,8 +12,9 @@ import Button from "../ui/Button";
 import { Notice, Toast } from "../ui/Notice";
 import Scanner from "./Scanner";
 import QuantityForm from "./QuantityForm";
-import { addQuantity, buildCountData, countId, legacyCountId, type CountQuantity } from "../lib/counts";
+import { buildCountData, countId, legacyCountId, type CountQuantity } from "../lib/counts";
 import { LOCKED_LOCATION_MSG, finishedLocations, locationAccess, normLocation } from "./logic";
+import { useShelfLock } from "./shelfLock";
 import "./worker.css";
 
 type Mode = "idle" | "scanLoc" | "scanProd" | "search" | "qty";
@@ -24,14 +25,14 @@ interface Props {
   canDefine?: boolean;
   /**
    * worker: a location they finished is locked — no list of what they counted there, no going back by typing or
-   * tapping; only scanning its QR again lets them in, and then only to add (earlier counts stay hidden).
+   * tapping; only scanning its QR again lets them in, to count again (earlier counts stay hidden, the last count wins).
    * The admin's own counting screen leaves this off.
    */
   lockFinished?: boolean;
 }
 
-/** Back at a finished location through its QR: what was added on this visit (the earlier figures are not shown). */
-interface Revisit { location: string; added: { label: string; quantity: number }[] }
+/** Back at a finished location through its QR: what was counted on this visit (the earlier figures are not shown). */
+interface Revisit { location: string; added: { id: string; label: string; quantity: number }[] }
 
 export default function Counting({ me, area, onRelease, canDefine, lockFinished }: Props) {
   const [catalog, setCatalog] = useState<Catalog | null>(null);
@@ -57,15 +58,17 @@ export default function Counting({ me, area, onRelease, canDefine, lockFinished 
     setRevisit(v && again ? { location: v, added: [] } : null);
     try { if (v) localStorage.setItem(locKey, v); else localStorage.removeItem(locKey); } catch { /* storage unavailable */ }
   };
-  /** add-only: this worker is back at a location they had finished */
-  const addOnly = !!lockFinished && !!revisit && revisit.location === location;
+  /** this worker is back at a location they had finished: a new count replaces the earlier one, which stays hidden */
+  const recount = !!lockFinished && !!revisit && revisit.location === location;
   const [pendingLoc, setPendingLoc] = useState<{ loc: string; again: boolean } | null>(null); // outside-area warning
   const [locked, setLocked] = useState<string | null>(null); // typed a finished location
   const [mode, setMode] = useState<Mode>("idle");
+  const lock = useShelfLock(location, me.uid, me.name);
+  /** the shelf is not mine to count on right now: someone else is there, or the check is still running */
+  const shelfBlocked = lock.state.kind === "checking" || lock.state.kind === "taken" || lock.state.kind === "released";
   const [product, setProduct] = useState<Product | null>(null);
   const [barcode, setBarcode] = useState(""); // the code actually scanned: the row is keyed by it, like Android
   const [counts, setCounts] = useState<(CountDoc & { id: string })[]>([]);
-  const [countsFor, setCountsFor] = useState<string | null>(null); // location the loaded `counts` belong to
   const [msg, setMsg] = useState<string | null>(null);
   const [notFound, setNotFound] = useState<string | null>(null);
   /** the worker found no barcode on the product: the photo form is open */
@@ -85,12 +88,11 @@ export default function Counting({ me, area, onRelease, canDefine, lockFinished 
   }, [msg]);
 
   useEffect(() => {
-    if (!location) { setCounts([]); setCountsFor(null); return; }
+    if (!location) { setCounts([]); return; }
     return onSnapshot(query(collection(db, "counts"), where("location", "==", location)),
       (s) => {
         setCounts(s.docs.map((d) => ({ id: d.id, ...(d.data() as CountDoc) }))
           .sort((a, b) => (b.updatedAt?.toMillis() ?? Infinity) - (a.updatedAt?.toMillis() ?? Infinity)));
-        setCountsFor(location);
       },
       () => setMsg("שגיאה בטעינת הספירות"));
   }, [location]);
@@ -123,7 +125,8 @@ export default function Counting({ me, area, onRelease, canDefine, lockFinished 
   const pendingHere = useMemo(() => openUnknown.filter((u) => u.location === location).length, [openUnknown, location]);
 
   const sendUnknown = (barcode: string, description: string, quantity: number, photo?: string) => {
-    if (!location) return;
+    if (!location || shelfBlocked) return;
+    lock.touch();
     const item: Omit<UnknownItem, "createdAt"> = {
       barcode, description, quantity, location, areaId: me.areaId, uid: me.uid, userName: me.name, status: "open",
       ...(photo ? { photo } : {}),
@@ -177,7 +180,7 @@ export default function Counting({ me, area, onRelease, canDefine, lockFinished 
     }
     if (!locationInArea(v, area)) setPendingLoc({ loc: v, again }); else setLocation(v, again);
   };
-  const leaveLocation = () => { setLocation(null); setNotFound(null); setLocked(null); };
+  const leaveLocation = () => { lock.release(); setLocation(null); setNotFound(null); setLocked(null); };
 
   const pick = (p: Product, code = p.barcode) => { setProduct(p); setBarcode(code); setNotFound(null); setMode("qty"); };
 
@@ -219,14 +222,14 @@ export default function Counting({ me, area, onRelease, canDefine, lockFinished 
       .slice(0, 30);
   }, [catalog, text]);
 
-  const save = async (typed: CountQuantity) => {
-    if (!product || !location) return;
-    // back at a finished location: the new count is added to the earlier one, which the worker does not see
-    // add-only must know the earlier row first, or the addition would overwrite it
-    if (addOnly && countsFor !== location) { setMsg("רגע, טוען…"); return; }
-    const q = addOnly && existing ? addQuantity(existing, typed) : typed;
-    if (addOnly && revisit) {
-      setRevisit({ ...revisit, added: [...revisit.added, { label: `${product.description || product.sku} · ${product.sku}`, quantity: typed.quantity }] });
+  const save = async (q: CountQuantity) => {
+    if (!product || !location || shelfBlocked) return;
+    lock.touch();
+    // one row per product on a shelf: whoever counts it last sets the quantity, nothing is added up
+    if (recount && revisit) {
+      const id = countId(location, product.sku, barcode);
+      setRevisit({ ...revisit, added: [...revisit.added.filter((a) => a.id !== id),
+        { id, label: `${product.description || product.sku} · ${product.sku}`, quantity: q.quantity }] });
     }
     const data = buildCountData({
       sku: product.sku, barcode, description: product.description, location,
@@ -280,16 +283,38 @@ export default function Counting({ me, area, onRelease, canDefine, lockFinished 
           </div>
         </Notice>
       )}
-      {notFound && (location
+      {location && lock.state.kind === "taken" && (
+        <Notice kind="error">
+          🔒 המדף <b dir="ltr">{location}</b> נעול: {lock.state.by} סופר בו עכשיו. הוא ייפתח כשהספירה בו תסתיים.
+          <div className="w-row" style={{ marginTop: 8 }}>
+            <Button onClick={leaveLocation}>מדף אחר</Button>
+            {canDefine && <Button variant="danger" onClick={() => {
+              if (confirm("לשחרר את הנעילה ולעבור לספור במדף הזה?")) lock.free().catch(() => setMsg("שחרור הנעילה נכשל"));
+            }}>שחרר נעילה</Button>}
+          </div>
+        </Notice>
+      )}
+      {location && lock.state.kind === "released" && (
+        <Notice kind="warning">
+          המנהל שחרר את המדף <b dir="ltr">{location}</b>.
+          <div className="w-row" style={{ marginTop: 8 }}>
+            <Button onClick={lock.retry}>המשך לספור כאן</Button>
+            <Button variant="secondary" onClick={leaveLocation}>מדף אחר</Button>
+          </div>
+        </Notice>
+      )}
+      {location && lock.state.kind === "checking" && <Loading>בודק שהמדף פנוי…</Loading>}
+      {location && lock.state.kind === "offline" && <Notice kind="warning">אין חיבור: אי אפשר לבדוק אם מישהו אחר סופר במדף הזה.</Notice>}
+      {notFound && !shelfBlocked && (location
         ? canDefine
           ? <DefineForm barcode={notFound} catalog={catalog} onDefine={defineAndCount} onCancel={() => setNotFound(null)}
             onRescan={() => { setNotFound(null); setMode("scanProd"); }} />
           : <UnknownForm barcode={notFound} onSend={sendUnknown} onCancel={() => setNotFound(null)} />
         : <Notice kind="error">⚠️ ברקוד לא נמצא בקטלוג: {notFound}</Notice>)}
 
-      {mode === "qty" && product && location ? (
+      {location && shelfBlocked ? null : mode === "qty" && product && location ? (
         <QuantityForm product={product} location={location} barcode={barcode} info={catalog.info.get(barcode)}
-          existing={addOnly ? undefined : existing} addOnly={addOnly}
+          existing={recount ? undefined : existing} recount={recount}
           onSave={save} onCancel={() => { setProduct(null); setMode("idle"); }}
           onRescan={() => { setProduct(null); setMode("scanProd"); }} />
       ) : !location ? (
@@ -328,7 +353,7 @@ export default function Counting({ me, area, onRelease, canDefine, lockFinished 
               <Button variant="secondary" onClick={leaveLocation}>סיים מיקום</Button>
               <Button onClick={() => { leaveLocation(); setMode("scanLoc"); }}>מיקום הבא ›</Button>
             </div>
-            {lockFinished && !addOnly && <small className="muted">אחרי סיום המיקום ננעל: אפשר לחזור אליו רק בסריקת ה-QR שלו</small>}
+            {lockFinished && !recount && <small className="muted">אחרי סיום המיקום ננעל: אפשר לספור בו שוב רק אחרי סריקת ה-QR שלו</small>}
           </div>
           <Button block onClick={() => { setNotFound(null); setMode("scanProd"); }}>סרוק מוצר</Button>
           <ManualEntry label="או הקלד ברקוד" onSubmit={onBarcode} />
@@ -344,13 +369,13 @@ export default function Counting({ me, area, onRelease, canDefine, lockFinished 
             ))}
           </ul>
           {pendingHere > 0 && <Notice kind="warning">ממתינים למנהל ({pendingHere})</Notice>}
-          {addOnly && revisit ? (<>
-            <Notice kind="info">חזרת למיקום שכבר נספר: מה שתספור עכשיו יתווסף לספירה הקודמת. הספירה הקודמת לא מוצגת.</Notice>
-            <h3 style={{ margin: 0 }}>נוספו בביקור הזה ({revisit.added.length})</h3>
-            {revisit.added.length === 0 && <div className="empty">סרקו מוצר כדי להוסיף.</div>}
+          {recount && revisit ? (<>
+            <Notice kind="info">חזרת למיקום שכבר נספר: ספירה חדשה של מוצר תחליף את הקודמת. הספירה הקודמת לא מוצגת.</Notice>
+            <h3 style={{ margin: 0 }}>נספרו בביקור הזה ({revisit.added.length})</h3>
+            {revisit.added.length === 0 && <div className="empty">סרקו מוצר כדי לספור שוב.</div>}
             <ul className="w-list">
               {revisit.added.map((a, i) => (
-                <li key={i} className="card w-item"><div><b>{a.label}</b><br /><small>+{a.quantity} יח'</small></div></li>
+                <li key={i} className="card w-item"><div><b>{a.label}</b><br /><small>{a.quantity} יח'</small></div></li>
               ))}
             </ul>
           </>) : (<>
@@ -374,7 +399,7 @@ export default function Counting({ me, area, onRelease, canDefine, lockFinished 
       )}
 
       {mode === "scanLoc" && <Scanner title="סרוק QR של המדף" mode="location" onResult={(v, typed) => onLocation(v, !typed)} onClose={() => setMode("idle")} />}
-      {mode === "scanProd" && <Scanner title={`מיקום: ${location}`} mode="product" currentLocation={location} onResult={onBarcode} onClose={() => setMode("idle")} />}
+      {mode === "scanProd" && !shelfBlocked && <Scanner title={`מיקום: ${location}`} mode="product" currentLocation={location} onResult={onBarcode} onClose={() => setMode("idle")} />}
       {msg && <Toast>{msg}</Toast>}
     </Screen>
   );

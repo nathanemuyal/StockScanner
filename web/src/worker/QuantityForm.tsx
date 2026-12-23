@@ -15,8 +15,8 @@ interface Props {
   barcode?: string;
   info?: BarcodeInfo;
   existing?: CountDoc;
-  /** back at a finished location: the quantity is added to the earlier count, which is not shown */
-  addOnly?: boolean;
+  /** back at a finished location: the quantity replaces the earlier count, which is not shown */
+  recount?: boolean;
   onSave: (q: Pick<CountDoc, "quantityType" | "packageContent" | "packageCount" | "looseUnits" | "quantity">) => Promise<void>;
   onCancel: () => void;
   /** Back to the camera: the scan was not the product in hand. */
@@ -40,7 +40,7 @@ function initial(existing?: CountDoc, info?: BarcodeInfo) {
 
 const ROLE_LABEL = { "בודד": "ברקוד בודד", "אריזה": "ברקוד אריזה", "מעורב": "ברקוד אריזה ובודד" } as const;
 
-export default function QuantityForm({ product, location, barcode, info, existing, addOnly, onSave, onCancel, onRescan }: Props) {
+export default function QuantityForm({ product, location, barcode, info, existing, recount, onSave, onCancel, onRescan }: Props) {
   const ini = initial(existing, info);
   const [type, setType] = useState<QuantityType>(ini.type);
   const [units, setUnits] = useState(ini.units);
@@ -82,7 +82,7 @@ export default function QuantityForm({ product, location, barcode, info, existin
         <div className="w-code" dir="ltr">{barcode ?? product.barcode}</div>
         <small className="muted">מקט {product.sku} · מיקום {location} · בדקו שהברקוד זהה למודפס</small>
         {info && <div><small>{ROLE_LABEL[info.role]}{info.content > 0 ? ` · ${info.content} יח' באריזה` : ""}</small></div>}</div>
-      {addOnly && <Notice kind="info">הכמות תתווסף למה שכבר נספר כאן.</Notice>}
+      {recount && <Notice kind="info">אם המוצר כבר נספר כאן, הכמות הזאת תחליף את הקודמת.</Notice>}
       {existing && <Notice kind="info">כבר נספר: {existing.quantity} (ע"י {existing.userName}). השמירה תחליף את הכמות.</Notice>}
       <div className="w-tabs">
         {TYPES.map((t) => (
