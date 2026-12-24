@@ -45,12 +45,16 @@ export async function linkItem(id: string, p: Product) {
     const ref = doc(db, "counts", countId(item.location, sku, item.barcode));
     const snap = await tx.get(ref);
     const base = snap.exists() ? (snap.data() as CountDoc) : null;
-    // an existing row of another type (e.g. packages) is replaced by the summed units, like a units recount
-    const total = (base?.quantity ?? 0) + item.quantity;
-    tx.set(ref, buildCountData({
-      sku, barcode: item.barcode, description: base?.description || description, location: item.location,
-      areaId: item.areaId ?? null, uid: base?.uid ?? item.uid, userName: base?.userName ?? item.userName,
-    }, unitsQuantity(total), base?.createdAt));
+    const row = { sku, barcode: item.barcode, description: base?.description || description, location: item.location, areaId: item.areaId ?? null };
+    if (!src.barcode) {
+      // a photo is of units whose barcode was not found, next to the scanned ones: they are added to the row
+      tx.set(ref, buildCountData({ ...row, uid: base?.uid ?? item.uid, userName: base?.userName ?? item.userName },
+        unitsQuantity((base?.quantity ?? 0) + item.quantity), base?.createdAt));
+    } else if (!base?.updatedAt || !item.createdAt || item.createdAt.toMillis() >= base.updatedAt.toMillis()) {
+      // the same barcode on the same shelf: the last count wins, by when it was counted, not by when it was linked
+      tx.set(ref, { ...buildCountData({ ...row, uid: item.uid, userName: item.userName }, unitsQuantity(item.quantity), base?.createdAt ?? item.createdAt),
+        ...(item.createdAt ? { updatedAt: item.createdAt } : {}) });
+    }
     if (src.barcode) tx.set(aliasRef(src.barcode), aliasData(src.barcode, sku));
     tx.update(itemRef, { status: "linked", sku });
   });

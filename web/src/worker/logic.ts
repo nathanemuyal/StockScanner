@@ -53,11 +53,11 @@ export function finishedLocations(myCounts: { location: string }[], active: stri
 
 /**
  * How a worker may enter a location: "open" = never counted there (normal), "revisit" = finished but its QR was
- * scanned again (add-only, earlier counts stay hidden), "locked" = finished and only typed/picked, refused.
+ * scanned again (count again: the last count wins, earlier ones stay hidden), "locked" = finished and only typed/picked, refused.
  */
 export function locationAccess(location: string, finished: Set<string>, viaQr: boolean): "open" | "revisit" | "locked" {
   if (!finished.has(normLocation(location))) return "open";
   return viaQr ? "revisit" : "locked";
 }
 
-export const LOCKED_LOCATION_MSG = "המיקום הזה כבר נספר — סרוק את ה-QR של המיקום כדי להוסיף";
+export const LOCKED_LOCATION_MSG = "המיקום הזה כבר נספר — סרוק את ה-QR של המיקום כדי לספור שוב";

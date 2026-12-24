@@ -440,3 +440,33 @@ describe("security hardening", () => {
     await assertFails(setDoc(doc(as("w1"), "unknownItems/p4"), { ...ok, photo: "http://evil.example/x.jpg" }));
   });
 });
+
+describe("shelf locks", () => {
+  beforeEach(async () => {
+    await seed();
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), "users/w2"), { name: "x", phone: "3", status: "approved", areaId: null, joinToken: TOKEN });
+    });
+  });
+  const lock = (uid: string) => ({ location: "A-1", uid, userName: uid, at: serverTimestamp() });
+  const heldBy = (uid: string, minutesAgo: number) => env.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), "shelfLocks/A-1"), { ...lock(uid), at: new Date(Date.now() - minutesAgo * 60_000) });
+  });
+  it("a free shelf is taken by its holder only, and others cannot take or release it", async () => {
+    await assertFails(setDoc(doc(as("w1"), "shelfLocks/A-1"), lock("w2")));
+    await assertFails(setDoc(doc(as("p1"), "shelfLocks/A-1"), lock("p1")));
+    await assertFails(setDoc(doc(as("w1"), "shelfLocks/A-1"), { ...lock("w1"), at: new Date(Date.now() + 9e6) }));
+    await assertSucceeds(setDoc(doc(as("w1"), "shelfLocks/A-1"), lock("w1")));
+    await assertFails(setDoc(doc(as("w2"), "shelfLocks/A-1"), lock("w2")));
+    await assertFails(deleteDoc(doc(as("w2"), "shelfLocks/A-1")));
+    await assertSucceeds(updateDoc(doc(as("w1"), "shelfLocks/A-1"), { at: serverTimestamp() }));
+    await assertSucceeds(deleteDoc(doc(as("w1"), "shelfLocks/A-1")));
+  });
+  it("a lock left for 30 minutes can be taken over; an admin can always release", async () => {
+    await heldBy("w1", 29);
+    await assertFails(setDoc(doc(as("w2"), "shelfLocks/A-1"), lock("w2")));
+    await heldBy("w1", 31);
+    await assertSucceeds(setDoc(doc(as("w2"), "shelfLocks/A-1"), lock("w2")));
+    await assertSucceeds(deleteDoc(doc(as("admin"), "shelfLocks/A-1")));
+  });
+});

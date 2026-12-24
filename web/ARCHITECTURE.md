@@ -102,12 +102,20 @@ Import: first sheet `מקט`, `ברקוד` required (`תאור`, `מיקום` op
   the admin's "ספירה" tab does not, so admin views are unchanged.
 - "המיקומים שלי" lists finished locations only as "✓ נספר" (no items, nothing to tap). Typing a finished location —
   in the manual field or the scanner's manual fallback — is refused: "המיקום הזה כבר נספר — סרוק את ה-QR של המיקום כדי להוסיף".
-- Scanning the location's QR (live or from a photo) reopens it **add-only**: earlier counts stay hidden (no list, no
-  "כבר נספר" figure, no edit/delete); a new quantity of a row already counted is added to it (`addQuantity` in
-  `lib/counts.ts`); the screen shows only what was added on this visit (kept in localStorage `revisitLocation:*`).
+- Scanning the location's QR (live or from a photo) reopens it for a **recount**: earlier counts stay hidden (no list, no
+  "כבר נספר" figure, no edit/delete); a new quantity **replaces** the earlier one (the last count wins, whoever made it);
+  the screen shows only what was counted on this visit (kept in localStorage `revisitLocation:*`).
 - This is a **UI-level lock**. Rules cannot enforce it cheaply: "finished" is not stored on the server, the unlock
   (a QR scan) happens only on the phone, and workers may read counts by location/area/uid for the live lists,
   `PendingWrites` and the area total.
+
+## Shelf lock (one person per shelf)
+- Opening a location takes `shelfLocks/{location}` `{ location, uid, userName, at }` in a transaction
+  (`worker/shelfLock.ts`, admin counting included). Anyone else sees "המדף נעול" and gets in by themselves once it is free.
+- Released by "סיים מיקום" / "מיקום הבא", by an admin (tab "התקדמות", or on the locked shelf), or taken over after 30
+  minutes without a count (each count renews it, at most one write per 5 minutes).
+- Offline it cannot be checked: counting continues with a warning. `counts` rules do not enforce the lock, so a count made
+  offline is never refused; the last write wins.
 
 ## Security rules (summary — `web/firestore.rules`)
 - `isAdmin()` = uid in `config/admins.uids`. `config/admins` write: only `owner` (who must stay in

@@ -163,6 +163,21 @@ service cloud.firestore {
       allow update, delete: if false;
     }
 
+    // Who is counting on a shelf right now (src/worker/shelfLock.ts). Taken only when free, already mine, or left
+    // without a count for 30 minutes; released by its holder or an admin. Counts themselves do not check it: a count
+    // made offline must still be saved when the connection returns.
+    match /shelfLocks/{shelf} {
+      function stale() { return request.time > resource.data.at + duration.value(30, 'm'); }
+      allow read: if isApproved() || isAdmin();
+      allow create, update: if (isApproved() || isAdmin())
+        && request.resource.data.keys().hasOnly(["location", "uid", "userName", "at"])
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.at == request.time
+        && str(request.resource.data.location, 64) && str(request.resource.data.userName, 100)
+        && (resource == null || resource.data.uid == request.auth.uid || stale());
+      allow delete: if isAdmin() || (isApproved() && (resource.data.uid == request.auth.uid || stale()));
+    }
+
     match /counts/{countId} {
       allow read: if isApproved() || isAdmin();
       allow create, update: if isAdmin()

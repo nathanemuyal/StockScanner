@@ -149,7 +149,7 @@ test.describe("worker counting", () => {
     // typing it (any case) does not reopen it
     await page.getByPlaceholder("או הקלד מיקום").fill("a-7");
     await page.getByRole("button", { name: "אישור" }).click();
-    await expect(page.getByText("המיקום הזה כבר נספר — סרוק את ה-QR של המיקום כדי להוסיף")).toBeVisible();
+    await expect(page.getByText("המיקום הזה כבר נספר — סרוק את ה-QR של המיקום כדי לספור שוב")).toBeVisible();
     await expect(page.getByText("מיקום פעיל")).toHaveCount(0);
     // a reload does not reopen it either
     await page.reload();
