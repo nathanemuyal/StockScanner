@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { collection, deleteDoc, doc, onSnapshot, query, serverTimestamp, setDoc, where } from "firebase/firestore";
 import { db } from "../firebase";
 import type { Area, CountDoc, Product, UnknownItem, UserDoc } from "../types";
-import { defineBarcode, loadCatalog, type Catalog } from "../lib/catalog";
+import { aliasData, aliasRef, defineBarcode, loadCatalog, type Catalog } from "../lib/catalog";
 import { findCatalogCode } from "../lib/codeMatch";
 import { locationInArea } from "../lib/areas";
 import { compressPhoto } from "../lib/photo";
@@ -13,7 +13,7 @@ import { Notice, Toast } from "../ui/Notice";
 import Scanner from "./Scanner";
 import QuantityForm from "./QuantityForm";
 import { addQuantity, buildCountData, countId, legacyCountId, type CountQuantity } from "../lib/counts";
-import { LOCKED_LOCATION_MSG, finishedLocations, locationAccess } from "./logic";
+import { LOCKED_LOCATION_MSG, finishedLocations, locationAccess, normLocation } from "./logic";
 import "./worker.css";
 
 type Mode = "idle" | "scanLoc" | "scanProd" | "search" | "qty";
@@ -39,13 +39,13 @@ export default function Counting({ me, area, onRelease, canDefine, lockFinished 
   // Remember the active location on this phone, so closing the app mid-shelf doesn't lose it.
   const locKey = `activeLocation:${me.uid}:${me.areaId ?? ""}`;
   const [location, setLocationState] = useState<string | null>(() => {
-    try { return localStorage.getItem(locKey); } catch { return null; }
+    try { const v = localStorage.getItem(locKey); return v ? normLocation(v) : null; } catch { return null; }
   });
   const revisitKey = `revisitLocation:${me.uid}:${me.areaId ?? ""}`;
   const [revisit, setRevisitState] = useState<Revisit | null>(() => {
     try {
       const r = JSON.parse(localStorage.getItem(revisitKey) ?? "null") as Revisit | null;
-      return r && r.location === localStorage.getItem(locKey) ? r : null;
+      return r && r.location === location ? r : null;
     } catch { return null; }
   });
   const setRevisit = (r: Revisit | null) => {
@@ -146,7 +146,7 @@ export default function Counting({ me, area, onRelease, canDefine, lockFinished 
     const r = defineBarcode(catalog, code, sku);
     if (!r.ok) return r.error;
     // offline-safe: the catalog is updated locally now, the write syncs when online
-    setDoc(doc(db, "barcodeAliases", code), { sku: r.product.sku, createdAt: serverTimestamp() })
+    setDoc(aliasRef(code), aliasData(code, r.product.sku))
       .catch(() => setMsg("שמירת השיוך נכשלה"));
     setCatalog(r.catalog);
     setMsg(`הברקוד שויך למקט ${r.product.sku}`);
@@ -166,7 +166,8 @@ export default function Counting({ me, area, onRelease, canDefine, lockFinished 
   );
 
   /** viaQr: the shelf's QR was scanned (proof of being there); otherwise the location was typed or picked. */
-  const onLocation = (v: string, viaQr = false) => {
+  const onLocation = (raw: string, viaQr = false) => {
+    const v = normLocation(raw);
     setMode("idle");
     setLocked(null);
     let again = false;

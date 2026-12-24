@@ -1,6 +1,6 @@
 /** Pure helpers for the worker side. */
-import { countId } from "../lib/counts";
-export { countId };
+import { countId, normLocation } from "../lib/counts";
+export { countId, normLocation };
 
 /** Israeli mobile 05X-XXXXXXX -> "05XXXXXXXXX" digits; accepts +972/972 prefixes. Returns null if invalid. */
 export function normalizePhone(input: string): string | null {
@@ -40,9 +40,6 @@ export function joinTokenFromQr(value: string): string | null {
     return t || null;
   } catch { return null; }
 }
-
-/** Location as compared for the finished-location lock: typed "a-1 " and scanned "A-1" are one shelf. */
-export const normLocation = (s: string) => s.trim().toUpperCase();
 
 /**
  * Locations this worker already finished: every location with a count of theirs, except the one they are on now.

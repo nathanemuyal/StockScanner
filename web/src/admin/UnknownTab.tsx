@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
-import { collection, doc, onSnapshot, query, runTransaction, serverTimestamp, setDoc, updateDoc, where } from "firebase/firestore";
+import { collection, doc, onSnapshot, query, runTransaction, where } from "firebase/firestore";
 import { db } from "../firebase";
 import Button from "../ui/Button";
 import { Notice } from "../ui/Notice";
-import { loadCatalog, type Catalog } from "../lib/catalog";
-import { buildCountData, countId, unitsQuantity } from "../lib/counts";
+import { aliasData, aliasRef, loadCatalog, type Catalog } from "../lib/catalog";
+import { buildCountData, countId, normLocation, unitsQuantity } from "../lib/counts";
 import type { CountDoc, Product, UnknownItem } from "../types";
 
 type Row = UnknownItem & { id: string };
@@ -27,10 +27,22 @@ export function UnknownBadge() {
   return n > 0 ? <span className="badge" style={{ marginInlineStart: 6, background: "var(--danger, #c62828)", color: "#fff", borderRadius: 999, padding: "0 7px" }}>{n}</span> : null;
 }
 
-/** Add the item's quantity to counts/{location__sku__barcode} (creating it if missing); the row is keyed by the scanned barcode. */
-export async function writeCount(item: UnknownItem, sku: string, description: string) {
-  const ref = doc(db, "counts", countId(item.location, sku, item.barcode));
+const HANDLED = "הפריט כבר טופל על ידי מנהל אחר";
+
+/**
+ * Link an open item to a catalog מקט: alias + count + status in ONE transaction, and only while the item is still
+ * open, so two admins (or a retry after a lost connection) never add its quantity twice.
+ * A photo request has no barcode: it is counted under the product's own barcode, with no alias.
+ */
+export async function linkItem(id: string, p: Product) {
+  const itemRef = doc(db, "unknownItems", id);
   await runTransaction(db, async (tx) => {
+    const cur = await tx.get(itemRef);
+    if (!cur.exists() || cur.data().status !== "open") throw new Error(HANDLED);
+    const src = cur.data() as UnknownItem;
+    const item = { ...src, barcode: src.barcode || p.barcode, location: normLocation(src.location) };
+    const { sku, description } = p;
+    const ref = doc(db, "counts", countId(item.location, sku, item.barcode));
     const snap = await tx.get(ref);
     const base = snap.exists() ? (snap.data() as CountDoc) : null;
     // an existing row of another type (e.g. packages) is replaced by the summed units, like a units recount
@@ -39,6 +51,17 @@ export async function writeCount(item: UnknownItem, sku: string, description: st
       sku, barcode: item.barcode, description: base?.description || description, location: item.location,
       areaId: item.areaId ?? null, uid: base?.uid ?? item.uid, userName: base?.userName ?? item.userName,
     }, unitsQuantity(total), base?.createdAt));
+    if (src.barcode) tx.set(aliasRef(src.barcode), aliasData(src.barcode, sku));
+    tx.update(itemRef, { status: "linked", sku });
+  });
+}
+
+export async function rejectItem(id: string) {
+  const itemRef = doc(db, "unknownItems", id);
+  await runTransaction(db, async (tx) => {
+    const cur = await tx.get(itemRef);
+    if (!cur.exists() || cur.data().status !== "open") throw new Error(HANDLED);
+    tx.update(itemRef, { status: "rejected" });
   });
 }
 
@@ -68,24 +91,14 @@ function ItemCard({ row, catalog, onError }: { row: Row; catalog: Catalog | null
   const [mode, setMode] = useState<"" | "link">("");
   const [busy, setBusy] = useState(false);
   const open = row.status === "open";
-  const itemRef = doc(db, "unknownItems", row.id);
 
   const run = async (fn: () => Promise<void>) => {
     setBusy(true); onError("");
     try { await fn(); setMode(""); } catch (e) { onError("הפעולה נכשלה: " + (e as Error).message); }
     setBusy(false);
   };
-  const link = (p: Product) => run(async () => {
-    if (row.barcode) {
-      await setDoc(doc(db, "barcodeAliases", row.barcode), { sku: p.sku, createdAt: serverTimestamp() });
-      await writeCount(row, p.sku, p.description);
-    } else {
-      // photo request without a barcode: count under the product's own barcode, no alias to create
-      await writeCount({ ...row, barcode: p.barcode }, p.sku, p.description);
-    }
-    await updateDoc(itemRef, { status: "linked", sku: p.sku });
-  });
-  const reject = () => run(() => updateDoc(itemRef, { status: "rejected" }));
+  const link = (p: Product) => run(() => linkItem(row.id, p));
+  const reject = () => run(() => rejectItem(row.id));
   const [zoom, setZoom] = useState(false);
 
   return (

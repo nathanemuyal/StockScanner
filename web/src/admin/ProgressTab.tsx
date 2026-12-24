@@ -5,6 +5,7 @@ import { db } from "../firebase";
 import Button from "../ui/Button";
 import { Notice } from "../ui/Notice";
 import { loadCatalog, type Catalog } from "../lib/catalog";
+import { parseQty } from "../worker/logic";
 import { useAreas, useCounts } from "./hooks";
 import { computeStats, fmtTime, lastCounts, searchCounts, uncountedProducts, type CountRow } from "./logic";
 
@@ -21,8 +22,9 @@ export default function ProgressTab() {
   const run = async (f: () => Promise<unknown>) => { setErr(""); try { await f(); } catch (e) { setErr((e as Error).message); } };
   const edit = (c: CountRow) => {
     const v = prompt(`כמות יחידות חדשה עבור ${c.sku} ב-${c.location}`, String(c.quantity));
-    const n = v === null ? NaN : Number(v);
-    if (!Number.isFinite(n) || n < 0) return;
+    if (v === null) return;
+    const n = parseQty(v); // an empty field is not a zero
+    if (n === null) { setErr("הכמות לא שונתה: יש להזין מספר שלם (0 ומעלה)"); return; }
     run(() => updateDoc(doc(db, "counts", c.id), unitsPatch(n)));
   };
   const del = (c: CountRow) => confirm("למחוק את הספירה?") && run(() => deleteDoc(doc(db, "counts", c.id)));
