@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import {
-  adminLogin, adminTab, approveRest, approveWorker, closeScanner, countsByLoc, enterBarcode, getDocRest, listDocsRest,
+  adminLogin, adminTab, approveRest, approveWorker, expectNoScanner, countsByLoc, enterBarcode, getDocRest, listDocsRest,
   newUser, readyWorker, saveUnits, seedBase, setDocRest, setLocation, workerJoin,
 } from "./helpers";
 
@@ -61,7 +61,7 @@ test.describe("worker counting", () => {
     await page.getByLabel("כמות חבילות").fill("4");
     await expect(page.getByText("סך הכל יחידות: 24")).toBeVisible();
     await page.getByRole("button", { name: "שמור והמשך" }).click();
-    await closeScanner(page);
+    await expectNoScanner(page);
     await expect(page.getByText(/1002 · 24 יח'/)).toBeVisible();
 
     // mixed: 10 x 3 + 5 = 35, found by typing the מקט (leading zero kept)
@@ -73,7 +73,7 @@ test.describe("worker counting", () => {
     await page.getByLabel("יחידות בודדות").fill("5");
     await expect(page.getByText("סך הכל יחידות: 35")).toBeVisible();
     await page.getByRole("button", { name: "שמור והמשך" }).click();
-    await closeScanner(page);
+    await expectNoScanner(page);
     await expect(page.getByText(/0003 · 35 יח'/)).toBeVisible();
 
     // validation
@@ -122,6 +122,18 @@ test.describe("worker counting", () => {
     await ctx.close();
   });
 
+  test("the camera opens by itself only for the next shelf", async ({ browser }) => {
+    await seedBase();
+    const { ctx, page } = await newUser(browser);
+    await readyWorker(page, "מורן", null);
+    await setLocation(page, "A-1");
+    await enterBarcode(page, "7290000000011");
+    await saveUnits(page, "4"); // checks that the camera stays closed
+    await page.getByRole("button", { name: "מיקום הבא" }).click();
+    await expect(page.getByText("סרוק QR של המדף")).toBeVisible();
+    await ctx.close();
+  });
+
   test("a finished location is locked: no list of its items, typing it again is refused", async ({ browser }) => {
     await seedBase({ areas: ["מחסן א"] });
     const { ctx, page } = await newUser(browser);
@@ -157,7 +169,7 @@ test.describe("worker counting", () => {
     await w.page.getByLabel("תיאור (אופציונלי)").fill("בקבוק מסתורי");
     await w.page.getByLabel("כמות (יחידות)").fill("7");
     await w.page.getByRole("button", { name: "שלח למנהל" }).click();
-    await closeScanner(w.page);
+    await expectNoScanner(w.page);
     await expect(w.page.getByText("ממתינים למנהל (1)")).toBeVisible();
 
     await adminLogin(admin.page);

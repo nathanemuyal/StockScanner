@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import * as XLSX from "xlsx";
 import { readFileSync } from "node:fs";
 import {
-  ADMIN, adminLogin, adminTab, closeScanner, countsByLoc, enterBarcode, hasFeature, listDocsRest, newUser,
+  ADMIN, adminLogin, adminTab, expectNoScanner, countsByLoc, enterBarcode, hasFeature, listDocsRest, newUser,
   readyWorker, saveUnits, seedBase, setDocRest, setLocation, workerJoin, approveRest, getDocRest,
 } from "./helpers";
 
@@ -91,8 +91,7 @@ test("admin counts from the ספירה tab like a worker", async ({ browser }) =
   await enterBarcode(admin.page, "7290000000042");
   await saveUnits(admin.page, "9");
   await expect(admin.page.getByText(/1004 · 9 יח'/)).toBeVisible();
-  const c = (await countsByLoc())[0];
-  expect(c).toMatchObject({ sku: "1004", location: "A-9", quantity: 9, userName: "מנהל", areaId: "area1" });
+  await expect.poll(async () => (await countsByLoc())[0]).toMatchObject({ sku: "1004", location: "A-9", quantity: 9, userName: "מנהל", areaId: "area1" });
   await adminTab(admin.page, "התקדמות");
   await expect(admin.page.getByText("מקטים שנספרו: 1 מתוך 4")).toBeVisible();
   // admin can edit a count from the progress tab

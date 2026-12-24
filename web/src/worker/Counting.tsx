@@ -134,7 +134,7 @@ export default function Counting({ me, area, onRelease, canDefine, lockFinished 
     setNotFound(null);
     setPhotoReq(false);
     setMsg("נשלח למנהל");
-    setMode("scanProd");
+    setMode("idle");
   };
 
   /** Admin: tie the unknown code to a מקט of the catalog, then count it straight away. */
@@ -239,7 +239,7 @@ export default function Counting({ me, area, onRelease, canDefine, lockFinished 
     setMsg("נשמר");
     setProduct(null);
     setText("");
-    setMode("scanProd"); // like Android: next scan opens automatically
+    setMode("idle"); // the camera opens by itself only when moving on to the next shelf ("מיקום הבא")
   };
 
   const remove = (c: CountDoc & { id: string }) => {

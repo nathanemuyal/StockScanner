@@ -5,7 +5,7 @@ import { initializeApp } from "firebase/app";
 import { connectAuthEmulator, getAuth, signInWithEmailAndPassword } from "firebase/auth";
 import { collection, connectFirestoreEmulator, doc, getFirestore, onSnapshot, setDoc } from "firebase/firestore";
 import {
-  adminLogin, adminTab, closeScanner, enterBarcode, newUser, readyWorker,
+  adminLogin, adminTab, expectNoScanner, enterBarcode, newUser, readyWorker,
   seedBase, seedCatalog, setDocRest, setLocation, createAuthUser, type P,
 } from "./helpers";
 import { buildCountData, countId, unitsQuantity } from "../src/lib/counts";
@@ -87,7 +87,7 @@ test("UI: parallel workers stay responsive and every total is exact", async ({ b
         done++;
         await expect(page.getByRole("heading", { name: `נספרו במיקום (${done})` })).toBeVisible({ timeout: 20_000 });
         saveMs.push(Date.now() - t);
-        await closeScanner(page);
+        await expectNoScanner(page);
       }
     }
   };

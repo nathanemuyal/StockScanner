@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
 import * as XLSX from "xlsx";
-import { adminLogin, adminTab, closeScanner, enterBarcode, newUser, readyWorker, saveUnits, seedBase, setLocation } from "./helpers";
+import { adminLogin, adminTab, expectNoScanner, enterBarcode, newUser, readyWorker, saveUnits, seedBase, setLocation } from "./helpers";
 
 // Export columns for every quantity type, counted through the real UI and read back from the downloaded file:
 // סוג כמות | תכולת אריזה | כמות אריזות | יחידות בודדות | כמות יחידות (סה"כ).
@@ -21,7 +21,7 @@ test("exported Excel has package content / package count / loose units / total f
   await w.page.getByLabel("תכולת חבילה (יחידות)").fill("6");
   await w.page.getByLabel("כמות חבילות").fill("4");
   await w.page.getByRole("button", { name: "שמור והמשך" }).click();
-  await closeScanner(w.page);
+  await expectNoScanner(w.page);
   // mixed: 10 x 3 + 5 = 35
   await enterBarcode(w.page, "7290000000035");
   await w.page.getByRole("button", { name: "מעורב", exact: true }).click();
@@ -29,7 +29,7 @@ test("exported Excel has package content / package count / loose units / total f
   await w.page.getByLabel("כמות חבילות").fill("3");
   await w.page.getByLabel("יחידות בודדות").fill("5");
   await w.page.getByRole("button", { name: "שמור והמשך" }).click();
-  await closeScanner(w.page);
+  await expectNoScanner(w.page);
   await expect(w.page.getByText(/0003 · 35 יח'/)).toBeVisible();
 
   await adminTab(admin.page, "ייצוא");
