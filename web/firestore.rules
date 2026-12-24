@@ -30,6 +30,9 @@ service cloud.firestore {
         && myUser().status == "approved";
     }
 
+    // Stopped after too many מקטים on one shelf, until an admin decides (users/{uid}.hold).
+    function notHeld() { return myUser().get("hold", null) == null; }
+
     // The join token lives in config/join (admin-read only), not in config/settings, which every signed-in
     // user (anonymous included) can read. Falls back to the legacy settings.joinToken until migrated.
     function joinToken() {
@@ -117,6 +120,16 @@ service cloud.firestore {
               || (settings().areaMode == "self"
                   && resource.data.status == "approved"
                   && request.resource.data.diff(resource.data).affectedKeys().hasOnly(["lastSeen", "areaId"]))
+              // stop myself together with an open alert of mine; only an admin takes the hold off
+              || (resource.data.status == "approved"
+                  && resource.data.get("hold", null) == null
+                  && request.resource.data.diff(resource.data).affectedKeys().hasOnly(["hold"])
+                  && request.resource.data.hold is map
+                  && request.resource.data.hold.keys().hasOnly(["alertId", "location", "at"])
+                  && request.resource.data.hold.at == request.time
+                  && str(request.resource.data.hold.location, 64)
+                  && getAfter(/databases/$(database)/documents/alerts/$(request.resource.data.hold.alertId)).data.uid == uid
+                  && getAfter(/databases/$(database)/documents/alerts/$(request.resource.data.hold.alertId)).data.status == "open")
             ));
       allow delete: if isAdmin();
     }
@@ -125,6 +138,7 @@ service cloud.firestore {
       allow create: if isAdmin()
         || (isApproved()
             && request.resource.data.uid == request.auth.uid
+            && notHeld()
             && request.resource.data.status == "open"
             && validUnknown(request.resource.data));
       allow read: if isAdmin() || (isApproved() && resource.data.uid == request.auth.uid);
@@ -178,14 +192,32 @@ service cloud.firestore {
       allow delete: if isAdmin() || (isApproved() && (resource.data.uid == request.auth.uid || stale()));
     }
 
+    // Unusual counts (src/lib/anomalies.ts), raised by the worker's own app. An admin's decision is final: a handled
+    // alert does not change. Deleted only by the owner's count reset.
+    match /alerts/{id} {
+      allow read: if isAdmin();
+      allow create: if isApproved()
+        && request.resource.data.keys().hasOnly(["type", "uid", "userName", "location", "skus", "shelves", "inRow", "status", "createdAt"])
+        && request.resource.data.type in ["shelf", "streak"]
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.status == "open"
+        && request.resource.data.createdAt == request.time
+        && str(request.resource.data.userName, 100) && str(request.resource.data.location, 64)
+        && num(request.resource.data.skus, 100000) && num(request.resource.data.get("inRow", 0), 100000)
+        && request.resource.data.get("shelves", []) is list && request.resource.data.get("shelves", []).size() <= 20;
+      allow update: if isAdmin() && resource.data.status == "open";
+      allow delete: if isOwner();
+    }
+
     match /counts/{countId} {
       allow read: if isApproved() || isAdmin();
       allow create, update: if isAdmin()
         || (isApproved()
             && request.resource.data.uid == request.auth.uid
+            && notHeld()
             && request.resource.data.areaId == myUser().areaId
             && validCount(request.resource.data));
-      allow delete: if isAdmin() || (isApproved() && resource.data.uid == request.auth.uid);
+      allow delete: if isAdmin() || (isApproved() && notHeld() && resource.data.uid == request.auth.uid);
     }
   }
 }

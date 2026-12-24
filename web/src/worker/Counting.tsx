@@ -15,6 +15,8 @@ import QuantityForm from "./QuantityForm";
 import { buildCountData, countId, legacyCountId, type CountQuantity } from "../lib/counts";
 import { LOCKED_LOCATION_MSG, finishedLocations, locationAccess, normLocation } from "./logic";
 import { useShelfLock } from "./shelfLock";
+import { reportAnomalies } from "./anomaly";
+import { checkSave } from "../lib/anomalies";
 import "./worker.css";
 
 type Mode = "idle" | "scanLoc" | "scanProd" | "search" | "qty";
@@ -29,12 +31,14 @@ interface Props {
    * The admin's own counting screen leaves this off.
    */
   lockFinished?: boolean;
+  /** worker: too many מקטים on a shelf stop the worker and alert the admins (lib/anomalies.ts) */
+  watchShelves?: boolean;
 }
 
 /** Back at a finished location through its QR: what was counted on this visit (the earlier figures are not shown). */
 interface Revisit { location: string; added: { id: string; label: string; quantity: number }[] }
 
-export default function Counting({ me, area, onRelease, canDefine, lockFinished }: Props) {
+export default function Counting({ me, area, onRelease, canDefine, lockFinished, watchShelves }: Props) {
   const [catalog, setCatalog] = useState<Catalog | null>(null);
   const [loadErr, setLoadErr] = useState(false);
   // Remember the active location on this phone, so closing the app mid-shelf doesn't lose it.
@@ -108,8 +112,10 @@ export default function Counting({ me, area, onRelease, canDefine, lockFinished 
   const [myCountsReady, setMyCountsReady] = useState(false);
   useEffect(() => {
     return onSnapshot(query(collection(db, "counts"), where("uid", "==", me.uid)),
-      (s) => { setMyCounts(s.docs.map((d) => d.data() as CountDoc)); setMyCountsReady(true); }, () => undefined);
+      (s) => { setMyCounts(s.docs.map((d) => d.data({ serverTimestamps: "estimate" }) as CountDoc)); setMyCountsReady(true); }, () => undefined);
   }, [me.uid]);
+  /** this visit's counts that still exist: an admin may have deleted the shelf's count meanwhile */
+  const visited = useMemo(() => (revisit?.added ?? []).filter((a) => counts.some((c) => c.id === a.id)), [revisit, counts]);
   const mySkus = useMemo(() => new Set(myCounts.map((c) => c.sku)).size, [myCounts]);
   const finished = useMemo(() => finishedLocations(myCounts, location), [myCounts, location]);
   const myLocations = useMemo(() => {
@@ -228,7 +234,7 @@ export default function Counting({ me, area, onRelease, canDefine, lockFinished 
     // one row per product on a shelf: whoever counts it last sets the quantity, nothing is added up
     if (recount && revisit) {
       const id = countId(location, product.sku, barcode);
-      setRevisit({ ...revisit, added: [...revisit.added.filter((a) => a.id !== id),
+      setRevisit({ ...revisit, added: [...visited.filter((a) => a.id !== id),
         { id, label: `${product.description || product.sku} · ${product.sku}`, quantity: q.quantity }] });
     }
     const data = buildCountData({
@@ -240,6 +246,12 @@ export default function Counting({ me, area, onRelease, canDefine, lockFinished 
       .catch(() => setMsg("השמירה נכשלה"));
     if (existing && existing.id !== countId(location, product.sku, barcode)) deleteDoc(doc(db, "counts", existing.id)).catch(() => undefined);
     setMsg("נשמר");
+    if (watchShelves) {
+      // both listeners: right after opening the app one of them may still be loading
+      const mine = [...myCounts, ...counts.filter((c) => c.uid === me.uid)];
+      const check = checkSave(mine, location, product.sku, me.allowedShelves);
+      if (check.hold || check.streak) reportAnomalies(me, location, check).catch(() => setMsg("שליחת ההתראה למנהל נכשלה"));
+    }
     setProduct(null);
     setText("");
     setMode("idle"); // the camera opens by itself only when moving on to the next shelf ("מיקום הבא")
@@ -371,10 +383,10 @@ export default function Counting({ me, area, onRelease, canDefine, lockFinished 
           {pendingHere > 0 && <Notice kind="warning">ממתינים למנהל ({pendingHere})</Notice>}
           {recount && revisit ? (<>
             <Notice kind="info">חזרת למיקום שכבר נספר: ספירה חדשה של מוצר תחליף את הקודמת. הספירה הקודמת לא מוצגת.</Notice>
-            <h3 style={{ margin: 0 }}>נספרו בביקור הזה ({revisit.added.length})</h3>
-            {revisit.added.length === 0 && <div className="empty">סרקו מוצר כדי לספור שוב.</div>}
+            <h3 style={{ margin: 0 }}>נספרו בביקור הזה ({visited.length})</h3>
+            {visited.length === 0 && <div className="empty">סרקו מוצר כדי לספור שוב.</div>}
             <ul className="w-list">
-              {revisit.added.map((a, i) => (
+              {visited.map((a, i) => (
                 <li key={i} className="card w-item"><div><b>{a.label}</b><br /><small>{a.quantity} יח'</small></div></li>
               ))}
             </ul>

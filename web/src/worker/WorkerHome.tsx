@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { onAuthStateChanged, type User } from "firebase/auth";
 import { doc, onSnapshot, serverTimestamp, updateDoc } from "firebase/firestore";
@@ -6,10 +6,12 @@ import { auth, db } from "../firebase";
 import type { UserDoc } from "../types";
 import Screen, { Loading } from "../ui/Screen";
 import { Notice } from "../ui/Notice";
+import Button from "../ui/Button";
 import InstallPrompt from "../ui/InstallPrompt";
 import JoinScan from "./JoinScan";
 import Counting from "./Counting";
 import PendingWrites from "./PendingWrites";
+import { SHELF_MAX_SKUS } from "../lib/anomalies";
 import "./worker.css";
 
 function useOnline() {
@@ -45,6 +47,16 @@ export default function WorkerHome() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [uid, !!me]);
 
+  // the admin's answer after a hold. `at` is empty until the server has the hold, so a refused one is not taken for an answer
+  const lastHold = useRef<string | null>(null);
+  const [answer, setAnswer] = useState<{ location: string; kept: boolean } | null>(null);
+  useEffect(() => {
+    if (!me) return;
+    if (me.hold) { if (me.hold.at) lastHold.current = me.hold.location; setAnswer(null); return; }
+    if (lastHold.current) setAnswer({ location: lastHold.current, kept: !!me.allowedShelves?.includes(lastHold.current) });
+    lastHold.current = null;
+  }, [me]);
+
   const banner = !online && <div className="w-offline">אין חיבור - עובד במצב לא מקוון</div>;
   const wrap = (body: React.ReactNode) => <Screen title="ספירת מלאי">{banner}<InstallPrompt />{body}</Screen>;
 
@@ -56,11 +68,31 @@ export default function WorkerHome() {
   if (me.status === "pending") return wrap(<Notice kind="info">שלום {me.name}, ממתין לאישור המנהל... המסך יתעדכן אוטומטית.</Notice>);
   if (me.status === "blocked") return wrap(<Notice kind="error">הגישה שלך נחסמה. פנה למנהל.</Notice>);
 
+  if (me.hold) return wrap(<>
+    <PendingWrites uid={me.uid} />
+    <div className="card w-hold" role="alert">
+      <div className="w-hold-icon" aria-hidden="true">✋</div>
+      <h2>יש להמתין למנהל המערכת</h2>
+      <p>נספרו יותר מ-{SHELF_MAX_SKUS} מקטים במדף <b dir="ltr">{me.hold.location}</b>, ולכן הספירה נעצרה עד שהמנהל יחליט איך להמשיך.</p>
+      <p className="muted">{me.hold.at ? "ההתראה נשלחה למנהל. המסך ייפתח לבד אחרי ההחלטה." : "ההתראה תישלח למנהל ברגע שיהיה חיבור."}</p>
+    </div>
+  </>);
+
   return (
     <>
       {banner}
+      {answer && (
+        <div className="w-answer">
+          <Notice kind={answer.kept ? "success" : "warning"}>
+            {answer.kept
+              ? <>המנהל אישר את הספירה במדף <b dir="ltr">{answer.location}</b>. אפשר להמשיך.</>
+              : <>המנהל מחק את הספירה שלך במדף <b dir="ltr">{answer.location}</b>. יש לספור אותו מחדש.</>}
+            <div style={{ marginTop: 8 }}><Button variant="secondary" onClick={() => setAnswer(null)}>הבנתי</Button></div>
+          </Notice>
+        </div>
+      )}
       <PendingWrites uid={me.uid} />
-      <Counting me={me} area={null} lockFinished />
+      <Counting me={me} area={null} lockFinished watchShelves />
     </>
   );
 }

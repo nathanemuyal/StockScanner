@@ -3,7 +3,7 @@ import { afterAll, beforeAll, beforeEach, describe, it } from "vitest";
 import {
   assertFails, assertSucceeds, initializeTestEnvironment, type RulesTestEnvironment,
 } from "@firebase/rules-unit-testing";
-import { arrayRemove, arrayUnion, deleteDoc, deleteField, doc, getDoc, setDoc, serverTimestamp, updateDoc } from "firebase/firestore";
+import { arrayRemove, arrayUnion, deleteDoc, deleteField, doc, getDoc, setDoc, serverTimestamp, updateDoc, writeBatch } from "firebase/firestore";
 
 let env: RulesTestEnvironment;
 const TOKEN = "tok123";
@@ -468,5 +468,50 @@ describe("shelf locks", () => {
     await heldBy("w1", 31);
     await assertSucceeds(setDoc(doc(as("w2"), "shelfLocks/A-1"), lock("w2")));
     await assertSucceeds(deleteDoc(doc(as("admin"), "shelfLocks/A-1")));
+  });
+});
+
+describe("alerts and holds", () => {
+  beforeEach(() => seed());
+  const alert = (uid: string, extra = {}) => ({
+    type: "shelf", uid, userName: uid, location: "A-1", skus: 11, status: "open", createdAt: serverTimestamp(), ...extra });
+  const holdMyself = (uid: string, target = uid, id = "x1") => {
+    const db = as(uid), b = writeBatch(db);
+    b.set(doc(db, "alerts", id), alert(uid));
+    b.update(doc(db, "users", target), { hold: { alertId: id, location: "A-1", at: serverTimestamp() } });
+    return b.commit();
+  };
+  it("a worker stops only themselves, together with the alert", async () => {
+    await assertFails(updateDoc(doc(as("w1"), "users/w1"), { hold: { alertId: "none", location: "A-1", at: serverTimestamp() } }));
+    await assertFails(holdMyself("w1", "p1"));
+    await assertFails(holdMyself("p1"));
+    await assertSucceeds(holdMyself("w1"));
+  });
+  it("while held: no counts, no deletes, no unknown items, and no way out but the admin", async () => {
+    await assertSucceeds(setDoc(doc(as("w1"), "counts/c1"), countData("w1", "a1")));
+    await holdMyself("w1");
+    await assertFails(setDoc(doc(as("w1"), "counts/c2"), countData("w1", "a1")));
+    await assertFails(deleteDoc(doc(as("w1"), "counts/c1")));
+    await assertFails(setDoc(doc(as("w1"), "unknownItems/u1"), { barcode: "9", description: "", quantity: 1, location: "A-1", areaId: "a1",
+      uid: "w1", userName: "w", status: "open", createdAt: serverTimestamp() }));
+    await assertFails(updateDoc(doc(as("w1"), "users/w1"), { hold: deleteField() }));
+    await assertFails(updateDoc(doc(as("w1"), "users/w1"), { hold: null }));
+    await assertSucceeds(updateDoc(doc(as("w1"), "users/w1"), { lastSeen: serverTimestamp() }));
+    await assertSucceeds(updateDoc(doc(as("admin"), "users/w1"), { hold: deleteField(), allowedShelves: ["A-1"] }));
+    await assertSucceeds(setDoc(doc(as("w1"), "counts/c2"), countData("w1", "a1")));
+  });
+  it("a worker cannot approve shelves for themselves, or read or change alerts", async () => {
+    await assertFails(updateDoc(doc(as("w1"), "users/w1"), { allowedShelves: ["A-1"] }));
+    await assertFails(setDoc(doc(as("w1"), "alerts/x2"), alert("other")));
+    await assertFails(setDoc(doc(as("w1"), "alerts/x2"), alert("w1", { status: "done" })));
+    await assertSucceeds(setDoc(doc(as("w1"), "alerts/x2"), alert("w1")));
+    await assertFails(getDoc(doc(as("w1"), "alerts/x2")));
+    await assertFails(setDoc(doc(as("w1"), "alerts/x2"), alert("w1", { type: "streak" })));
+    await assertFails(deleteDoc(doc(as("w1"), "alerts/x2")));
+  });
+  it("an admin decides once", async () => {
+    await setDoc(doc(as("w1"), "alerts/x3"), alert("w1"));
+    await assertSucceeds(updateDoc(doc(as("admin"), "alerts/x3"), { status: "done" }));
+    await assertFails(updateDoc(doc(as("admin"), "alerts/x3"), { countAction: "delete" }));
   });
 });

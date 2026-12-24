@@ -40,7 +40,10 @@ catalog/{chunkIdx} { idx: number, version: number, products: Product[] }   // �
 areas/{areaId}     { name: string, locationPrefixes: string[], assignedUid: string | null,
                      createdAt }
 users/{uid}        { name, phone, status: "pending"|"approved"|"blocked",
-                     areaId: string | null, joinToken, createdAt, lastSeen }
+                     areaId: string | null, joinToken, createdAt, lastSeen,
+                     hold?: { alertId, location, at }, allowedShelves?: string[] }
+alerts/{id}        { type: "shelf"|"streak", uid, userName, location, skus, shelves?, inRow?, status: "open"|"done",
+                     createdAt, resolvedAt?, resolvedBy?, countAction?, workerAction?, deleted? }   // see "Unusual shelves"
 counts/{countId}   { sku, barcode, description, location, areaId, uid, userName,
                      quantityType: "יחידות"|"אריזות"|"מעורב" (Android strings), packageContent, packageCount,
                      looseUnits, quantity, createdAt (first count = Android rowOrder), updatedAt }
@@ -116,6 +119,21 @@ Import: first sheet `מקט`, `ברקוד` required (`תאור`, `מיקום` op
   minutes without a count (each count renews it, at most one write per 5 minutes).
 - Offline it cannot be checked: counting continues with a warning. `counts` rules do not enforce the lock, so a count made
   offline is never refused; the last write wins.
+
+## Unusual shelves (alerts)
+- Limits in `lib/anomalies.ts`. Checked on the worker's phone at each save (`Counting` with `watchShelves`); the admin's own
+  counting is not checked. No Cloud Functions, so nothing is sent when the admin panel is closed: the alert waits.
+- **More than 10 מקטים** by one worker on one shelf: the count is saved, then `alerts/{id}` (`type: "shelf"`) and
+  `users/{uid}.hold = { alertId, location, at }` are written together. The worker sees only "wait for the admin"; rules
+  refuse their counts and unknown items while `hold` is set, and only an admin can clear it. No extra reads: the user doc
+  is already listened to and already read by the `counts` rule. A count still queued offline on another tab is refused too.
+- **More than 3 shelves in a row with more than 7 מקטים each**: `type: "streak"`, information only. Deterministic id, so
+  one run alerts at its 4th, 8th, ... shelf.
+- Admin: `AlertPopup` over every tab (sound + vibration), tab "חריגים" (open alerts, loaded shelves, figures per worker,
+  history). `resolveHold` is one transaction: keep/delete the shelf's count and release/block the worker. Keep adds the
+  shelf to `users/{uid}.allowedShelves` (not stopped there again); deleted rows are recorded on the alert.
+- The count reset clears alerts, holds and allowed shelves.
+- Deploy `firestore.rules` together with the site: with old rules the alert and the hold are refused (counts are still saved).
 
 ## Security rules (summary — `web/firestore.rules`)
 - `isAdmin()` = uid in `config/admins.uids`. `config/admins` write: only `owner` (who must stay in

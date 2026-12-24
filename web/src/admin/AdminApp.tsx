@@ -16,6 +16,8 @@ import ExportTab from "./ExportTab";
 import CountTab from "./CountTab";
 import UnknownTab, { UnknownBadge } from "./UnknownTab";
 import AdminsTab from "./AdminsTab";
+import AlertsTab from "./AlertsTab";
+import AlertPopup, { AlertBadge } from "./AlertPopup";
 import "./admin.css";
 
 /** [key, icon, label, component]. MAIN ones sit on the phone's bottom bar, the rest under "more". */
@@ -25,6 +27,7 @@ const TABS = [
   ["join", "📱", "QR הצטרפות", JoinTab],
   ["install", "📲", "התקנת האפליקציה", InstallTab],
   ["progress", "📊", "התקדמות", ProgressTab],
+  ["alerts", "🚨", "חריגים", AlertsTab],
   ["lookup", "🔎", "בדיקת מלאי", LookupTab],
   ["count", "✅", "ספירה", CountTab],
   ["unknown", "❓", "לא מוכרים", UnknownTab],
@@ -34,7 +37,7 @@ const TABS = [
 
 // Import/export of files and the admin list belong to the owner only (the matching writes are owner-only in firestore.rules).
 const OWNER_ONLY: readonly string[] = ["catalog", "export", "admins"];
-const MAIN = ["workers", "progress", "count", "unknown"] as const;
+const MAIN = ["workers", "progress", "alerts", "count", "unknown"] as const;
 
 type Gate = "loading" | "out" | "admin";
 
@@ -110,7 +113,7 @@ export default function AdminApp() {
           {tabs.map(([k, icon, label]) => (
             <button key={k} type="button" role="tab" aria-selected={tab === k} className="rail-item" title={label} onClick={() => go(k)}>
               <span className="nav-icon" aria-hidden="true">{icon}</span>
-              <span className="rail-label">{label}{k === "unknown" && <UnknownBadge />}</span>
+              <span className="rail-label">{label}{k === "unknown" && <UnknownBadge />}{k === "alerts" && <AlertBadge />}</span>
             </button>
           ))}
           <button type="button" className="rail-item" title="הדרכה" onClick={() => nav("/tutorial")}>
@@ -119,6 +122,7 @@ export default function AdminApp() {
         </div>
       </nav>
 
+      <AlertPopup />
       <div className="admin-body"><Active /></div>
 
       {/* phone: fixed bottom bar with the main options, the rest under "more" */}
@@ -126,7 +130,7 @@ export default function AdminApp() {
         {tabs.filter((t) => (MAIN as readonly string[]).includes(t[0])).map(([k, icon, label]) => (
           <button key={k} type="button" aria-current={tab === k ? "page" : undefined} className="bb-item" onClick={() => go(k)}>
             <span className="nav-icon" aria-hidden="true">{icon}</span>
-            <span>{label}{k === "unknown" && <UnknownBadge />}</span>
+            <span>{label}{k === "unknown" && <UnknownBadge />}{k === "alerts" && <AlertBadge />}</span>
           </button>
         ))}
         <button type="button" aria-current={more || !isMain ? "page" : undefined} className="bb-item" aria-expanded={more} onClick={() => setMore(!more)}>
