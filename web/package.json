@@ -33,7 +33,7 @@
     "@types/react-dom": "^18.3.7",
     "@vitejs/plugin-react": "^4.7.0",
     "bwip-js": "^4.11.4",
-    "firebase-tools": "^13.35.1",
+    "firebase-tools": "^15.11.0",
     "jpeg-js": "^0.4.4",
     "pngjs": "^7.0.0",
     "typescript": "^5.9.3",
