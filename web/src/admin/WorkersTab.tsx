@@ -80,6 +80,7 @@ export default function WorkersTab() {
           <div className="muted">
             <a href={`tel:${u.phone}`}>{u.phone}</a> · נראה: {fmtTime(u.lastSeen)} · ספירות: {counts.filter((c) => c.uid === u.uid).length}
           </div>
+          {u.hold && <Notice kind="warning">✋ נעצר במדף <b dir="ltr">{u.hold.location}</b> וממתין להחלטה בלשונית "חריגים".</Notice>}
           <div className="row">
             {u.status === "pending" && <Button className="sm" onClick={() => setStatus(u, "approved")}>אשר</Button>}
             {u.status === "pending" && <Button className="sm" variant="danger" onClick={() => setStatus(u, "blocked")}>חסום</Button>}

@@ -60,6 +60,34 @@ export interface UserDoc {
   joinToken: string;
   createdAt?: Timestamp | null;
   lastSeen?: Timestamp | null;
+  /** stopped after too many מקטים on one shelf, until an admin decides (set by the worker's app, cleared by an admin) */
+  hold?: { alertId: string; location: string; at?: Timestamp | null } | null;
+  /** shelves an admin approved although they have many מקטים: they do not stop the worker again */
+  allowedShelves?: string[];
+}
+
+/**
+ * alerts/{id}: an unusual count the admins should know about. "shelf" = more than 10 מקטים by one worker on one shelf
+ * (the worker is held); "streak" = more than 3 shelves in a row with more than 7 מקטים each (information only).
+ */
+export interface AlertDoc {
+  type: "shelf" | "streak";
+  uid: string;
+  userName: string;
+  location: string;
+  /** מקטים on the shelf when the alert was raised */
+  skus: number;
+  /** streak: the shelves in a row, newest first (at most 20) and how many there were */
+  shelves?: { location: string; skus: number }[];
+  inRow?: number;
+  status: "open" | "done";
+  createdAt?: Timestamp | null;
+  resolvedAt?: Timestamp | null;
+  resolvedBy?: string;
+  countAction?: "keep" | "delete";
+  workerAction?: "release" | "block";
+  /** what was deleted with the decision, kept as a record */
+  deleted?: { sku: string; barcode: string; description: string; quantity: number }[];
 }
 
 export interface CountDoc {
