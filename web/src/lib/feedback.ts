@@ -16,16 +16,26 @@ function unlock() {
 
 if (typeof window !== "undefined") window.addEventListener("pointerdown", unlock, { capture: true, passive: true });
 
-export function scanFeedback(): void {
-  try { navigator.vibrate?.(60); } catch { /* not supported */ }
+function beep(hz: number, seconds: number, after = 0, volume = 0.15) {
   try {
     if (!ctx || ctx.state !== "running") return;
-    const osc = ctx.createOscillator(), gain = ctx.createGain();
-    osc.frequency.value = 1760;
-    gain.gain.setValueAtTime(0.15, ctx.currentTime);
-    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.09);
+    const osc = ctx.createOscillator(), gain = ctx.createGain(), t = ctx.currentTime + after;
+    osc.frequency.value = hz;
+    gain.gain.setValueAtTime(volume, t);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + seconds);
     osc.connect(gain).connect(ctx.destination);
-    osc.start();
-    osc.stop(ctx.currentTime + 0.1);
+    osc.start(t);
+    osc.stop(t + seconds + 0.01);
   } catch { /* no audio */ }
+}
+
+export function scanFeedback(): void {
+  try { navigator.vibrate?.(60); } catch { /* not supported */ }
+  beep(1760, 0.09);
+}
+
+/** An alert for the admin: longer and louder than a scan. */
+export function alertFeedback(): void {
+  try { navigator.vibrate?.([250, 120, 250]); } catch { /* not supported */ }
+  [0, 0.35, 0.7].forEach((after) => beep(880, 0.25, after, 0.4));
 }

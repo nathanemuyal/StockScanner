@@ -7,6 +7,7 @@ import Screen from "../ui/Screen";
 import Button from "../ui/Button";
 import { Notice } from "../ui/Notice";
 import { normalizePhone } from "./logic";
+import JoinScan from "./JoinScan";
 import "./worker.css";
 
 export default function JoinPage() {
@@ -57,7 +58,10 @@ export default function JoinPage() {
   return (
     <Screen title="הצטרפות לספירה">
       {!token ? (
-        <Notice kind="error">קוד ההצטרפות חסר או לא תקין. בקש מהמנהל קוד QR חדש.</Notice>
+        <>
+          <Notice kind="error">קוד ההצטרפות חסר או לא תקין. בקש מהמנהל קוד QR חדש.</Notice>
+          <JoinScan />
+        </>
       ) : checking ? (
         <p>טוען...</p>
       ) : (

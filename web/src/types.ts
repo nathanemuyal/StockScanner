@@ -9,6 +9,8 @@ export interface Product {
   extra: Record<string, string>;
   /** extra barcodes of this sku from the "ברקודים כפולים" sheet (Android BarcodeEntity rows) */
   barcodes?: BarcodeInfo[];
+  /** added by hand in the admin catalog tab (extraProducts), not by the Excel import */
+  manual?: boolean;
 }
 
 export type BarcodeRole = "בודד" | "אריזה" | "מעורב";
@@ -30,7 +32,8 @@ export type AreaMode = "assigned" | "self";
 export interface AdminsConfig { uids: string[] }
 
 export interface SettingsConfig {
-  joinToken: string;
+  /** legacy: the token moved to config/join */
+  joinToken?: string;
   areaMode: AreaMode;
   catalogVersion: number;
   catalogChunks: number;
@@ -57,6 +60,34 @@ export interface UserDoc {
   joinToken: string;
   createdAt?: Timestamp | null;
   lastSeen?: Timestamp | null;
+  /** stopped after too many מקטים on one shelf, until an admin decides (set by the worker's app, cleared by an admin) */
+  hold?: { alertId: string; location: string; at?: Timestamp | null } | null;
+  /** shelves an admin approved although they have many מקטים: they do not stop the worker again */
+  allowedShelves?: string[];
+}
+
+/**
+ * alerts/{id}: an unusual count the admins should know about. "shelf" = more than 10 מקטים by one worker on one shelf
+ * (the worker is held); "streak" = more than 3 shelves in a row with more than 7 מקטים each (information only).
+ */
+export interface AlertDoc {
+  type: "shelf" | "streak";
+  uid: string;
+  userName: string;
+  location: string;
+  /** מקטים on the shelf when the alert was raised */
+  skus: number;
+  /** streak: the shelves in a row, newest first (at most 20) and how many there were */
+  shelves?: { location: string; skus: number }[];
+  inRow?: number;
+  status: "open" | "done";
+  createdAt?: Timestamp | null;
+  resolvedAt?: Timestamp | null;
+  resolvedBy?: string;
+  countAction?: "keep" | "delete";
+  workerAction?: "release" | "block";
+  /** what was deleted with the decision, kept as a record */
+  deleted?: { sku: string; barcode: string; description: string; quantity: number }[];
 }
 
 export interface CountDoc {
@@ -90,9 +121,15 @@ export interface ParseError { row: number; message: string }
 
 export type UnknownStatus = "open" | "linked" | "added" | "rejected";
 
-/** A barcode a worker scanned that is not in the catalog; waits for the admin. */
+/**
+ * A barcode a worker scanned that is not in the catalog, or a product whose barcode the worker could not find
+ * (empty `barcode` + `photo`); waits for the admin.
+ */
 export interface UnknownItem {
+  /** empty when the worker found no barcode and sent a photo instead */
   barcode: string;
+  /** JPEG data URL of the product; the app always sends one (items sent by older versions may have none) */
+  photo?: string;
   description: string;
   quantity: number;
   location: string;
@@ -104,5 +141,8 @@ export interface UnknownItem {
   createdAt?: Timestamp | null;
 }
 
-/** extraProducts/{sku}: product added by the admin after a worker met an unknown barcode */
-export type ExtraProductDoc = Product;
+/**
+ * extraProducts/{sku}: a מקט missing from the Excel, added by hand by the owner in the catalog tab (`manual: true`).
+ * Kept outside the catalog chunks, so a new Excel import does not wipe it. Older docs (no `manual`) are read-only.
+ */
+export type ExtraProductDoc = Product & { manual?: boolean; createdBy?: string; createdAt?: Timestamp | null };

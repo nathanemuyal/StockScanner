@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import * as XLSX from "xlsx";
 import { readFileSync } from "node:fs";
 import {
-  ADMIN, adminLogin, adminTab, closeScanner, countsByLoc, enterBarcode, hasFeature, listDocsRest, newUser,
+  ADMIN, adminLogin, adminTab, expectNoScanner, countsByLoc, enterBarcode, hasFeature, listDocsRest, newUser,
   readyWorker, saveUnits, seedBase, setDocRest, setLocation, workerJoin, approveRest, getDocRest,
 } from "./helpers";
 
@@ -91,8 +91,7 @@ test("admin counts from the ספירה tab like a worker", async ({ browser }) =
   await enterBarcode(admin.page, "7290000000042");
   await saveUnits(admin.page, "9");
   await expect(admin.page.getByText(/1004 · 9 יח'/)).toBeVisible();
-  const c = (await countsByLoc())[0];
-  expect(c).toMatchObject({ sku: "1004", location: "A-9", quantity: 9, userName: "מנהל", areaId: "area1" });
+  await expect.poll(async () => (await countsByLoc())[0]).toMatchObject({ sku: "1004", location: "A-9", quantity: 9, userName: "מנהל", areaId: "area1" });
   await adminTab(admin.page, "התקדמות");
   await expect(admin.page.getByText("מקטים שנספרו: 1 מתוך 4")).toBeVisible();
   // admin can edit a count from the progress tab
@@ -151,12 +150,12 @@ test("owner adds a co-admin who can log in; non-owner cannot manage admins or re
   expect((await getDocRest("config/admins"))!.uids).toHaveLength(2);
 
   await adminLogin(co.page, { email: "co@test.local", password: "coPass123" });
-  await adminTab(co.page, "מנהלים");
-  await expect(co.page.getByText("רק הבעלים יכול להוסיף או להסיר מנהלים")).toBeVisible();
+  // catalog import, file export and the admin list are owner-only: a co-admin does not get those tabs
+  for (const name of ["מנהלים", "ייצוא", "קטלוג"]) await expect(co.page.getByRole("tab", { name })).toHaveCount(0);
   await expect(co.page.getByRole("button", { name: "צור והוסף מנהל" })).toHaveCount(0);
-  // co-admin has the full panel otherwise
-  await adminTab(co.page, "ייצוא");
-  await expect(co.page.getByRole("button", { name: "הורד קבצי ספירה" })).toBeVisible();
+  // co-admin has the rest of the panel
+  await adminTab(co.page, "התקדמות");
+  await expect(co.page.getByRole("tab", { name: "התקדמות" })).toHaveAttribute("aria-selected", "true");
   if (hasFeature("src/admin/ExportTab.tsx", /ResetSection/)) {
     await expect(co.page.getByText(/איפוס/)).toHaveCount(0);
     await adminTab(owner.page, "ייצוא");

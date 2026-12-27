@@ -1,26 +1,10 @@
 import { expect, test } from "@playwright/test";
 import {
-  adminLogin, adminTab, approveRest, approveWorker, closeScanner, countsByLoc, enterBarcode, getDocRest, listDocsRest,
+  adminLogin, adminTab, attachPhoto, approveRest, approveWorker, expectNoScanner, countsByLoc, enterBarcode, getDocRest, listDocsRest,
   newUser, readyWorker, saveUnits, seedBase, setDocRest, setLocation, workerJoin,
 } from "./helpers";
 
 test.describe("worker join and approval", () => {
-  test("assigned mode: join, pending, admin approves + assigns area, worker sees counting screen", async ({ browser }) => {
-    await seedBase({ areas: ["מחסן א", "מחסן ב"] });
-    const admin = await newUser(browser), w = await newUser(browser);
-    await adminLogin(admin.page);
-    await workerJoin(w.page, "דני");
-
-    await approveWorker(admin.page, "דני");
-    // approved but no area yet
-    await expect(w.page.getByText("ממתין לשיוך אזור מהמנהל")).toBeVisible();
-    await admin.page.getByLabel("אזור").selectOption({ label: "מחסן א" });
-    await expect(w.page.getByText("אזור: מחסן א")).toBeVisible();
-    await expect(w.page.getByText("שלום דני")).toBeVisible();
-    await expect(w.page.getByRole("button", { name: "סרוק מיקום" })).toBeVisible();
-    await admin.ctx.close(); await w.ctx.close();
-  });
-
   test("invalid join input is rejected client side; missing token shows an error", async ({ browser }) => {
     await seedBase();
     const { ctx, page } = await newUser(browser);
@@ -36,25 +20,8 @@ test.describe("worker join and approval", () => {
     await ctx.close();
   });
 
-  test("self mode: worker picks an area, it is taken for others, can be released", async ({ browser }) => {
-    await seedBase({ areaMode: "self", areas: ["מחסן א", "מחסן ב"] });
-    const a = await newUser(browser), b = await newUser(browser);
-    await workerJoin(a.page, "אבי"); await approveRest("אבי", null);
-    await workerJoin(b.page, "בני"); await approveRest("בני", null);
-    await expect(a.page.getByRole("heading", { name: "בחר אזור" })).toBeVisible();
-    await a.page.getByRole("button", { name: "מחסן א" }).click();
-    await expect(a.page.getByText("אזור: מחסן א")).toBeVisible();
-    await expect(b.page.getByRole("button", { name: "מחסן א (תפוס)" })).toBeDisabled();
-    await b.page.getByRole("button", { name: "מחסן ב" }).click();
-    await expect(b.page.getByText("אזור: מחסן ב")).toBeVisible();
-    await a.page.getByRole("button", { name: "שחרר אזור" }).click();
-    await expect(a.page.getByRole("heading", { name: "בחר אזור" })).toBeVisible();
-    await expect(b.page.getByText("אזור: מחסן ב")).toBeVisible();
-    await a.ctx.close(); await b.ctx.close();
-  });
-
-  test("pending and blocked workers cannot count", async ({ browser }) => {
-    await seedBase({ areas: ["מחסן א"] });
+  test("pending and blocked workers cannot count; approval opens the counting screen", async ({ browser }) => {
+    await seedBase();
     const admin = await newUser(browser), w = await newUser(browser);
     await adminLogin(admin.page);
     await workerJoin(w.page, "גדי");
@@ -64,13 +31,12 @@ test.describe("worker join and approval", () => {
     const card = admin.page.locator(".card", { has: admin.page.getByRole("heading", { name: "גדי" }) });
     await card.getByRole("button", { name: "חסום" }).click();
     await expect(w.page.getByText("הגישה שלך נחסמה")).toBeVisible();
-    // unblock -> approved, then block an approved worker with an area
+    // unblock -> approved: the counting screen opens (no area step: everybody counts everywhere)
     await card.getByRole("button", { name: "בטל חסימה" }).click();
-    await card.getByLabel("אזור").selectOption({ label: "מחסן א" });
-    await expect(w.page.getByText("אזור: מחסן א")).toBeVisible();
+    await expect(w.page.getByText("שלום גדי")).toBeVisible();
+    await expect(w.page.getByRole("button", { name: "סרוק מיקום" })).toBeVisible();
     await card.getByRole("button", { name: "חסום" }).click();
     await expect(w.page.getByText("הגישה שלך נחסמה")).toBeVisible();
-    expect((await getDocRest("areas/area1"))!.assignedUid).toBeNull();
     await admin.ctx.close(); await w.ctx.close();
   });
 });
@@ -95,7 +61,7 @@ test.describe("worker counting", () => {
     await page.getByLabel("כמות חבילות").fill("4");
     await expect(page.getByText("סך הכל יחידות: 24")).toBeVisible();
     await page.getByRole("button", { name: "שמור והמשך" }).click();
-    await closeScanner(page);
+    await expectNoScanner(page);
     await expect(page.getByText(/1002 · 24 יח'/)).toBeVisible();
 
     // mixed: 10 x 3 + 5 = 35, found by typing the מקט (leading zero kept)
@@ -107,7 +73,7 @@ test.describe("worker counting", () => {
     await page.getByLabel("יחידות בודדות").fill("5");
     await expect(page.getByText("סך הכל יחידות: 35")).toBeVisible();
     await page.getByRole("button", { name: "שמור והמשך" }).click();
-    await closeScanner(page);
+    await expectNoScanner(page);
     await expect(page.getByText(/0003 · 35 יח'/)).toBeVisible();
 
     // validation
@@ -145,22 +111,6 @@ test.describe("worker counting", () => {
     await ctx.close();
   });
 
-  test("a location outside the area asks for confirmation", async ({ browser }) => {
-    await seedBase({ areas: ["מחסן א"] });
-    const { ctx, page } = await newUser(browser);
-    await readyWorker(page, "שרון");
-    await page.getByPlaceholder("או הקלד מיקום").fill("B-7");
-    await page.getByRole("button", { name: "אישור" }).click();
-    await expect(page.getByText("מחוץ לאזור שלך")).toBeVisible();
-    await page.getByRole("button", { name: "ביטול" }).click();
-    await expect(page.getByText("מיקום פעיל")).toHaveCount(0);
-    await page.getByPlaceholder("או הקלד מיקום").fill("B-7");
-    await page.getByRole("button", { name: "אישור" }).click();
-    await page.getByRole("button", { name: "המשך", exact: true }).click();
-    await expect(page.getByText("מיקום פעיל")).toBeVisible();
-    await ctx.close();
-  });
-
   test("scanner opens with a fake camera and can be closed; manual entry inside it works", async ({ browser }) => {
     await seedBase({ areas: ["מחסן א"] });
     const { ctx, page } = await newUser(browser);
@@ -172,17 +122,66 @@ test.describe("worker counting", () => {
     await ctx.close();
   });
 
+  test("the camera opens by itself only for the next shelf", async ({ browser }) => {
+    await seedBase();
+    const { ctx, page } = await newUser(browser);
+    await readyWorker(page, "מורן", null);
+    await setLocation(page, "A-1");
+    await enterBarcode(page, "7290000000011");
+    await saveUnits(page, "4"); // checks that the camera stays closed
+    await page.getByRole("button", { name: "מיקום הבא" }).click();
+    await expect(page.getByText("סרוק QR של המדף")).toBeVisible();
+    await ctx.close();
+  });
+
+  test("a finished location is locked: no list of its items, typing it again is refused", async ({ browser }) => {
+    await seedBase({ areas: ["מחסן א"] });
+    const { ctx, page } = await newUser(browser);
+    await readyWorker(page, "שירה");
+    await setLocation(page, "A-7");
+    await enterBarcode(page, "7290000000011");
+    await saveUnits(page, "4");
+    await page.getByRole("button", { name: "סיים מיקום" }).click();
+    // the location list shows only a done mark, no counted items and nothing to tap
+    await expect(page.locator("li", { hasText: "A-7" }).getByText("✓ נספר")).toBeVisible();
+    await expect(page.locator("li", { hasText: "A-7" }).getByRole("button")).toHaveCount(0);
+    await expect(page.getByText("מקט אחד")).toHaveCount(0);
+    // typing it (any case) does not reopen it
+    await page.getByPlaceholder("או הקלד מיקום").fill("a-7");
+    await page.getByRole("button", { name: "אישור" }).click();
+    await expect(page.getByText("המיקום הזה כבר נספר — סרוק את ה-QR של המיקום כדי לספור שוב")).toBeVisible();
+    await expect(page.getByText("מיקום פעיל")).toHaveCount(0);
+    // a reload does not reopen it either
+    await page.reload();
+    await expect(page.getByText("מיקום פעיל")).toHaveCount(0);
+    // a new location still opens normally
+    await setLocation(page, "A-8");
+    await ctx.close();
+  });
+
   test("unknown barcode goes to admin, who links it to a product", async ({ browser }) => {
     await seedBase({ areas: ["מחסן א"] });
     const admin = await newUser(browser), w = await newUser(browser);
     await readyWorker(w.page, "יעל");
     await setLocation(w.page, "A-3");
     await enterBarcode(w.page, "999888777666");
-    await expect(w.page.getByText("ברקוד לא נמצא בקטלוג — נשלח למנהל")).toBeVisible();
+    await expect(w.page.getByText("ברקוד לא נמצא בקטלוג — צלם את המוצר ושלח למנהל")).toBeVisible();
     await w.page.getByLabel("תיאור (אופציונלי)").fill("בקבוק מסתורי");
     await w.page.getByLabel("כמות (יחידות)").fill("7");
-    await w.page.getByRole("button", { name: "שלח למנהל" }).click();
-    await closeScanner(w.page);
+    // no photo, no sending; a photo taken for one barcode is not kept for the next one
+    const send = w.page.getByRole("button", { name: "שלח למנהל", exact: true });
+    await expect(send).toBeDisabled();
+    await attachPhoto(w.page);
+    await expect(send).toBeEnabled();
+    await enterBarcode(w.page, "999888777665");
+    await expect(w.page.getByAltText("תמונת המוצר")).toHaveCount(0);
+    await expect(send).toBeDisabled();
+    await enterBarcode(w.page, "999888777666");
+    await w.page.getByLabel("תיאור (אופציונלי)").fill("בקבוק מסתורי");
+    await w.page.getByLabel("כמות (יחידות)").fill("7");
+    await attachPhoto(w.page);
+    await send.click();
+    await expectNoScanner(w.page);
     await expect(w.page.getByText("ממתינים למנהל (1)")).toBeVisible();
 
     await adminLogin(admin.page);
@@ -190,6 +189,8 @@ test.describe("worker counting", () => {
     const card = admin.page.locator(".card", { hasText: "999888777666" });
     await expect(card).toContainText("בקבוק מסתורי");
     await expect(card).toContainText("כמות: 7");
+    await expect(card).toContainText("מיקום: A-3");
+    await expect(card.getByAltText("תמונת המוצר שנשלחה")).toBeVisible();
     await card.getByRole("button", { name: "שייך למוצר קיים" }).click();
     await admin.page.getByPlaceholder("חיפוש לפי מקט / תיאור").fill("שוקולד");
     await admin.page.getByRole("button", { name: /שוקולד מריר · 0003/ }).click();

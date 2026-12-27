@@ -1,3 +1,4 @@
+import { normLocation } from "../lib/counts";
 import type { CountDoc, Product } from "../types";
 
 /** Natural order for shelf names: A-2 before A-10. */
@@ -9,19 +10,20 @@ export interface ShelfInfo { location: string; skus: number; units: number }
 export function shelfList(counts: CountDoc[]): ShelfInfo[] {
   const m = new Map<string, { skus: Set<string>; units: number }>();
   for (const c of counts) {
-    const s = m.get(c.location) ?? { skus: new Set<string>(), units: 0 };
-    s.skus.add(c.sku); s.units += c.quantity || 0; m.set(c.location, s);
+    const loc = normLocation(c.location); // older rows may hold another spelling of the same shelf
+    const s = m.get(loc) ?? { skus: new Set<string>(), units: 0 };
+    s.skus.add(c.sku); s.units += c.quantity || 0; m.set(loc, s);
   }
   return [...m].map(([location, s]) => ({ location, skus: s.skus.size, units: s.units })).sort((a, b) => byShelf(a.location, b.location));
 }
 
 export interface SkuOnShelf<T extends CountDoc> { sku: string; description: string; units: number; lines: T[] }
 
-/** What is on one shelf (exact name match), one entry per SKU (several barcodes of a SKU are summed). */
+/** What is on one shelf (any case), one entry per SKU (several barcodes of a SKU are summed). */
 export function shelfContents<T extends CountDoc>(counts: T[], location: string) {
   const m = new Map<string, SkuOnShelf<T>>();
   for (const c of counts) {
-    if (c.location !== location) continue;
+    if (normLocation(c.location) !== normLocation(location)) continue;
     const e = m.get(c.sku) ?? { sku: c.sku, description: c.description, units: 0, lines: [] };
     e.units += c.quantity || 0; e.lines.push(c); if (!e.description) e.description = c.description;
     m.set(c.sku, e);
@@ -39,8 +41,9 @@ export function skuSummary<T extends CountDoc>(counts: T[], sku: string) {
   for (const c of counts) {
     if (c.sku !== sku) continue;
     if (!description) description = c.description;
-    const e = m.get(c.location) ?? { location: c.location, units: 0, lines: [] };
-    e.units += c.quantity || 0; e.lines.push(c); m.set(c.location, e);
+    const loc = normLocation(c.location);
+    const e = m.get(loc) ?? { location: loc, units: 0, lines: [] };
+    e.units += c.quantity || 0; e.lines.push(c); m.set(loc, e);
   }
   const locations = [...m.values()].sort((a, b) => byShelf(a.location, b.location));
   return { description, locations, units: locations.reduce((s, x) => s + x.units, 0) };

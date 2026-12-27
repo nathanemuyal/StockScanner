@@ -1,6 +1,6 @@
 /** Pure helpers for the worker side. */
-import { countId } from "../lib/counts";
-export { countId };
+import { countId, normLocation } from "../lib/counts";
+export { countId, normLocation };
 
 /** Israeli mobile 05X-XXXXXXX -> "05XXXXXXXXX" digits; accepts +972/972 prefixes. Returns null if invalid. */
 export function normalizePhone(input: string): string | null {
@@ -32,3 +32,32 @@ export function parseQty(s: string): number | null {
   if (!/^\d+$/.test(s.trim())) return null;
   return Number(s.trim());
 }
+
+/** The join token inside a scanned join QR (`.../join?t=TOKEN`); null when the code is not a join QR. */
+export function joinTokenFromQr(value: string): string | null {
+  try {
+    const t = new URL(value.trim()).searchParams.get("t")?.trim();
+    return t || null;
+  } catch { return null; }
+}
+
+/**
+ * Locations this worker already finished: every location with a count of theirs, except the one they are on now.
+ * A finished location is locked: no list, no going back, no adding, unless its QR is scanned again.
+ */
+export function finishedLocations(myCounts: { location: string }[], active: string | null): Set<string> {
+  const s = new Set(myCounts.map((c) => normLocation(c.location)));
+  if (active) s.delete(normLocation(active));
+  return s;
+}
+
+/**
+ * How a worker may enter a location: "open" = never counted there (normal), "revisit" = finished but its QR was
+ * scanned again (count again: the last count wins, earlier ones stay hidden), "locked" = finished and only typed/picked, refused.
+ */
+export function locationAccess(location: string, finished: Set<string>, viaQr: boolean): "open" | "revisit" | "locked" {
+  if (!finished.has(normLocation(location))) return "open";
+  return viaQr ? "revisit" : "locked";
+}
+
+export const LOCKED_LOCATION_MSG = "המיקום הזה כבר נספר — סרוק את ה-QR של המיקום כדי לספור שוב";

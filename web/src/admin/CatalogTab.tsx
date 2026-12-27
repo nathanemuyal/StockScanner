@@ -2,10 +2,12 @@ import { useEffect, useRef, useState } from "react";
 import Button from "../ui/Button";
 import { Notice } from "../ui/Notice";
 import { parseCatalogExcel } from "../lib/excel";
-import { loadCatalog, uploadCatalog } from "../lib/catalog";
-import type { ParseError, Product } from "../types";
+import { collection, onSnapshot, query, where } from "firebase/firestore";
+import { auth, db } from "../firebase";
+import { addManualProduct, deleteManualProduct, loadCatalog, uploadCatalog, type Catalog } from "../lib/catalog";
+import type { ExtraProductDoc, ParseError, Product } from "../types";
 import { useSettings } from "./hooks";
-import { fmtTime } from "./logic";
+import { fmtTime, validateManualSku } from "./logic";
 
 export default function CatalogTab() {
   const { settings } = useSettings();
@@ -76,7 +78,7 @@ export default function CatalogTab() {
       </div>
       <div className="card" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
         <h2>העלאת אקסל מקורי</h2>
-        <Notice kind="warning">החלפת הקטלוג אינה מוחקת ספירות קיימות; הן נשארות כפי שהן.</Notice>
+        <Notice kind="warning">החלפת הקטלוג אינה מוחקת ספירות קיימות ואינה מוחקת מקטים שנוספו ידנית; הם נשארים כפי שהם.</Notice>
         <div
           className={`dropzone${dragging ? " dragging" : ""}${progress ? " disabled" : ""}`}
           role="button"
@@ -109,6 +111,103 @@ export default function CatalogTab() {
         {progress && <div><progress value={progress[0]} max={progress[1]} style={{ width: "100%" }} /> <span className="muted">{progress[0]}/{progress[1]}</span></div>}
         {msg && <Notice kind={msg.kind}>{msg.text}</Notice>}
       </div>
+      <ManualSkus version={settings?.catalogVersion ?? 0} onChange={() => loadCatalog().then((c) => setCount(c.list.length)).catch(() => {})} />
+    </>
+  );
+}
+
+type ManualRow = ExtraProductDoc & { id: string };
+
+/** מקטים missing from the Excel: the owner adds them by hand. They live in extraProducts, so a new import keeps them. */
+function ManualSkus({ version, onChange }: { version: number; onChange: () => void }) {
+  const [cat, setCat] = useState<Catalog | null>(null);
+  const [rows, setRows] = useState<ManualRow[]>([]);
+  const [sku, setSku] = useState("");
+  const [description, setDescription] = useState("");
+  const [location, setLocation] = useState("");
+  const [barcodes, setBarcodes] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ kind: "success" | "error"; text: string } | null>(null);
+
+  const reload = () => loadCatalog().then(setCat).catch(() => setMsg({ kind: "error", text: "טעינת הקטלוג נכשלה" }));
+  useEffect(() => { void reload(); }, [version]);
+  useEffect(() => onSnapshot(query(collection(db, "extraProducts"), where("manual", "==", true)),
+    (s) => setRows(s.docs.map((d) => ({ ...(d.data() as ExtraProductDoc), id: d.id }))
+      .sort((a, b) => (b.createdAt?.toMillis() ?? Infinity) - (a.createdAt?.toMillis() ?? Infinity))),
+    () => setRows([])), []);
+
+  async function add(e: React.FormEvent) {
+    e.preventDefault();
+    setMsg(null);
+    if (!cat) return setMsg({ kind: "error", text: "הקטלוג עדיין נטען, נסה שוב בעוד רגע" });
+    const r = validateManualSku(cat, { sku, description, location, barcodes });
+    if (!r.ok) return setMsg({ kind: "error", text: r.error });
+    setBusy(true);
+    try {
+      await addManualProduct(r.product, auth.currentUser?.uid ?? "");
+      setMsg({ kind: "success", text: `המקט ${r.product.sku} נוסף לקטלוג` });
+      setSku(""); setDescription(""); setLocation(""); setBarcodes("");
+      await reload();
+      onChange();
+    } catch (err) {
+      // the rules refuse to overwrite: someone added this מקט a moment ago
+      setMsg({ kind: "error", text: "ההוספה נכשלה (ייתכן שהמקט כבר קיים): " + (err as Error).message });
+      await reload();
+    }
+    setBusy(false);
+  }
+
+  async function remove(r: ManualRow) {
+    if (!confirm(`למחוק את המקט ${r.sku}${r.description ? ` (${r.description})` : ""}? ספירות שכבר נעשו לו יישארו.`)) return;
+    setMsg(null);
+    try { await deleteManualProduct(r.id); await reload(); onChange(); }
+    catch (err) { setMsg({ kind: "error", text: "המחיקה נכשלה: " + (err as Error).message }); }
+  }
+
+  return (
+    <>
+      <form className="card" onSubmit={add} style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+        <h2>הוסף מקט</h2>
+        <p className="muted" style={{ margin: 0 }}>למוצר שחסר בקובץ האקסל. הוא נשמר בנפרד, כך שהעלאת אקסל חדש לא מוחקת אותו.</p>
+        <label>מקט *
+          <input dir="ltr" value={sku} onChange={(e) => setSku(e.target.value)} required maxLength={100} autoComplete="off" />
+        </label>
+        <label>תאור המוצר
+          <input value={description} onChange={(e) => setDescription(e.target.value)} maxLength={500} />
+        </label>
+        <label>מיקום
+          <input dir="ltr" value={location} onChange={(e) => setLocation(e.target.value)} maxLength={100} />
+        </label>
+        <label>ברקודים (לא חובה; כמה ברקודים — מופרדים בפסיק, הראשון הוא הראשי)
+          <input dir="ltr" value={barcodes} onChange={(e) => setBarcodes(e.target.value)} inputMode="numeric" autoComplete="off" />
+        </label>
+        <Button type="submit" disabled={busy || !cat || !sku.trim()}>{cat ? "הוסף מקט" : "טוען קטלוג…"}</Button>
+        {msg && <Notice kind={msg.kind}>{msg.text}</Notice>}
+      </form>
+      {rows.length > 0 && (
+        <div className="card" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+          <h2>מקטים שנוספו ידנית ({rows.length})</h2>
+          <div className="tbl-wrap">
+            <table className="tbl">
+              <thead><tr><th>מקט</th><th>תאור</th><th>ברקודים</th><th>מיקום</th><th></th></tr></thead>
+              <tbody>
+                {rows.map((r) => {
+                  const inExcel = !!cat && cat.bySku.get(r.sku)?.manual !== true;
+                  return (
+                    <tr key={r.id}>
+                      <td dir="ltr">{r.sku}</td>
+                      <td>{r.description || "—"}{inExcel && <div className="muted">קיים גם באקסל שהועלה — נתוני האקסל קובעים</div>}</td>
+                      <td dir="ltr">{[r.barcode, ...(r.barcodes ?? []).map((b) => b.barcode)].filter(Boolean).join(", ") || "—"}</td>
+                      <td dir="ltr">{r.location || "—"}</td>
+                      <td><Button type="button" className="sm" variant="danger" onClick={() => remove(r)}>מחק</Button></td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
     </>
   );
 }

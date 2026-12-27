@@ -4,11 +4,11 @@
  *  - UPC-A as 12 digits or as the 13-digit EAN with a leading 0; UPC-E as 8 digits or expanded to 12;
  *  - leading zeros lost when Excel stored the code as a number.
  * These are the SAME bars, so they are matched as equal (GS1 rule: a GTIN is compared as 14 digits). A code that is
- * merely close to a catalog code is never matched: it is reported as "near" so the UI asks for a rescan.
+ * merely close to a catalog code is never matched, and never guessed at either: an unknown code goes to the
+ * unknown-barcode flow (worker: sent to the admin; admin: linked to a מקט by hand).
  */
 import { expandUpcE, hasValidGtinCheckDigit } from "./scanPipeline";
 import type { Catalog } from "./catalog";
-import type { Product } from "../types";
 
 /** Drop an AIM symbology identifier ("]C1", "]E0", "]d2", "]Q3"...) and leading FNC1/GS characters. */
 export function stripPrefix(code: string): string {
@@ -55,33 +55,4 @@ export function findCatalogCode(catalog: Catalog, scanned: string): string | nul
     if (hit) return hit;
   }
   return null;
-}
-
-/**
- * Same length and at most `maxSubs` characters different (two also covers a swap of neighbours). A checksum catches
- * every single-digit EAN error, so the misreads that survive it differ in two or more digits.
- */
-export function isNearCode(a: string, b: string, maxSubs = 2): boolean {
-  if (a.length !== b.length || a === b) return false;
-  let n = 0;
-  for (let i = 0; i < a.length; i++) if (a[i] !== b[i] && ++n > maxSubs) return false;
-  return true;
-}
-
-/**
- * Catalog codes that a misread of them could produce `scanned` (one or two characters off, or two neighbours swapped).
- * Only meaningful for a code that is NOT in the catalog. Never use the result to replace the scan.
- */
-export function nearCatalogCodes(catalog: Catalog, scanned: string, limit = 3): { code: string; product: Product }[] {
-  const s = stripPrefix(scanned);
-  if (s.length < 6) return [];
-  const out: { code: string; product: Product }[] = [];
-  for (const [code, product] of catalog.byBarcode) {
-    const c = stripPrefix(code);
-    if (isNearCode(s, c)) {
-      out.push({ code, product });
-      if (out.length >= limit) break;
-    }
-  }
-  return out;
 }

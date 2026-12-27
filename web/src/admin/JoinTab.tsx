@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import QRCode from "qrcode";
-import { doc, setDoc } from "firebase/firestore";
+import { deleteField, doc, onSnapshot, setDoc } from "firebase/firestore";
 import { db } from "../firebase";
 import Button from "../ui/Button";
 import { Notice } from "../ui/Notice";
@@ -9,15 +9,26 @@ import { generateJoinToken } from "./logic";
 
 export default function JoinTab() {
   const { settings, loaded } = useSettings();
-  const token = settings?.joinToken;
+  // the token lives in config/join (admin-only); the old settings.joinToken was readable by every signed-in user
+  const [token, setToken] = useState<string | null | undefined>(undefined);
+  useEffect(() => onSnapshot(doc(db, "config", "join"), (s) => setToken(s.exists() ? (s.data().token as string) : null),
+    (e) => setErr(e.message)), []);
   const [img, setImg] = useState("");
   const [err, setErr] = useState("");
   const link = token ? `${location.origin}/join?t=${token}` : "";
 
-  const save = async (data: Record<string, unknown>) => { setErr(""); try { await setDoc(doc(db, "config", "settings"), data, { merge: true }); } catch (e) { setErr((e as Error).message); } };
+  const saveToken = async (t: string) => { setErr(""); try { await setDoc(doc(db, "config", "join"), { token: t }); } catch (e) { setErr((e as Error).message); } };
 
-  useEffect(() => { // first visit: create the token
-    if (loaded && !token) save({ joinToken: generateJoinToken(), ...(settings?.areaMode ? {} : { areaMode: "assigned" }) });
+  useEffect(() => { // first visit / migration: move the legacy token out of config/settings, or create one
+    if (!loaded || token !== null) return;
+    (async () => {
+      setErr("");
+      try {
+        const legacy = settings?.joinToken;
+        await setDoc(doc(db, "config", "join"), { token: legacy || generateJoinToken() });
+        await setDoc(doc(db, "config", "settings"), { ...(legacy ? { joinToken: deleteField() } : {}), ...(settings?.areaMode ? {} : { areaMode: "assigned" }) }, { merge: true });
+      } catch (e) { setErr((e as Error).message); }
+    })();
   }, [loaded, token]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (link) QRCode.toDataURL(link, { width: 720, margin: 2 }).then(setImg); }, [link]);
 
@@ -29,7 +40,7 @@ export default function JoinTab() {
       <div className="linktxt">{link}</div>
       <div className="row noprint">
         <Button onClick={() => window.print()} disabled={!img}>הדפס</Button>
-        <Button variant="secondary" onClick={() => confirm("ליצור קוד חדש? הקוד הישן יפסיק לעבוד להצטרפות עובדים חדשים.") && save({ joinToken: generateJoinToken() })}>צור קוד חדש</Button>
+        <Button variant="secondary" onClick={() => confirm("ליצור קוד חדש? הקוד הישן יפסיק לעבוד להצטרפות עובדים חדשים.") && saveToken(generateJoinToken())}>צור קוד חדש</Button>
       </div>
       <p className="muted noprint">קוד חדש חוסם הצטרפות חדשה עם הקוד הישן (למשל אם הוא דלף). עובדים שכבר הצטרפו ואושרו לא מושפעים.</p>
     </div>

@@ -170,3 +170,15 @@ describe("quantity types and ids", () => {
     expect(legacyCountId("A-01", "S")).toBe("A-01__S");
   });
 });
+
+describe("units-only counts go to יחידות בודדות", () => {
+  it("units: loose = total; packages: 0; mixed: its loose part", () => {
+    const buf = buildLocationsQuantitiesWorkbook([
+      count({ sku: "U", barcode: "1", location: "A", quantity: 12 }, 1),
+      count({ sku: "P", barcode: "2", location: "A", quantity: 24, quantityType: "אריזות", packageContent: 6, packageCount: 4 }, 2),
+      count({ sku: "M", barcode: "3", location: "A", quantity: 35, quantityType: "מעורב", packageContent: 10, packageCount: 3, looseUnits: 5 }, 3),
+    ]);
+    const r = sheetRows(buf, "Sheet1").slice(1).map((x) => x.slice(4, 9));
+    expect(r).toEqual([["יחידות", "0", "0", "12", "12"], ["אריזות", "6", "4", "0", "24"], ["מעורב", "10", "3", "5", "35"]]);
+  });
+});

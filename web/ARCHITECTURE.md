@@ -40,30 +40,48 @@ catalog/{chunkIdx} { idx: number, version: number, products: Product[] }   // �
 areas/{areaId}     { name: string, locationPrefixes: string[], assignedUid: string | null,
                      createdAt }
 users/{uid}        { name, phone, status: "pending"|"approved"|"blocked",
-                     areaId: string | null, joinToken, createdAt, lastSeen }
+                     areaId: string | null, joinToken, createdAt, lastSeen,
+                     hold?: { alertId, location, at }, allowedShelves?: string[] }
+alerts/{id}        { type: "shelf"|"streak", uid, userName, location, skus, shelves?, inRow?, status: "open"|"done",
+                     createdAt, resolvedAt?, resolvedBy?, countAction?, workerAction?, deleted? }   // see "Unusual shelves"
 counts/{countId}   { sku, barcode, description, location, areaId, uid, userName,
                      quantityType: "יחידות"|"אריזות"|"מעורב" (Android strings), packageContent, packageCount,
                      looseUnits, quantity, createdAt (first count = Android rowOrder), updatedAt }
 unknownItems/{id}  { barcode, description, quantity, location, areaId, uid, userName,
                      status: "open"|"linked"|"added"|"rejected", sku?, createdAt }
-barcodeAliases/{barcode} { sku, createdAt }                                  // admin only write
-extraProducts/{sku}      { sku, barcode, description, location, extra }      // legacy, read-only: no new מקטים
+barcodeAliases/{aliasId(barcode)} { barcode, sku, createdAt }                                  // admin only write
+extraProducts/{sku}      { sku, barcode, description, location, extra, barcodes?, manual, createdBy, createdAt }
+                         // מקטים added by hand by the owner (catalog tab); older docs without `manual` are read-only
 ```
 - Unknown barcode flow: a worker scanning a barcode not in the catalog creates an `unknownItems`
   doc (worker: create own "open" + read own; admin: all). Admin tab "לא מוכרים" links it to an
-  existing SKU (alias + quantity added to `counts`) or rejects it. New מקטים are never created:
-  only the uploaded catalog's מקטים (rules make `extraProducts` read-only). When the admin counts
+  existing SKU (alias + quantity added to `counts`) or rejects it. Unknown barcodes never create a מקט: they only
+  link to catalog מקטים.
+- Manual מקטים: the one other way to create a מקט. The owner adds a product missing from the Excel in the catalog tab
+  ("הוסף מקט": מקט, תאור, מיקום, barcodes — the first is the primary `barcode`, the rest go to `barcodes` like rows of
+  the "ברקודים כפולים" sheet). `validateManualSku` (admin/logic.ts) refuses an existing מקט and a barcode that already
+  belongs to a מקט (aliases and other spellings of the code included). Stored in `extraProducts/{sku}` with
+  `manual: true`, outside the catalog chunks, so re-importing the Excel keeps them; if the new Excel has the same מקט
+  the Excel row wins. Rules: create only (never overwrite) by the owner, delete only manual docs, no update.
+  A worker whose scan misses reads the admin additions made since the last load (`refreshCatalog`, chunks stay cached) before reporting
+  the code as unknown, so a just-added מקט is found without reloading. When the admin counts
   (tab "ספירה") and scans an unknown code, it is linked to a catalog מקט right there and counted.
   `loadCatalog()` merges aliases/extraProducts over the chunked catalog;
   export includes extra products plus a "לא מוכרים" sheet of still-open items.
+- Unknown barcode: the worker must photograph the product; the item carries `barcode` + `photo`. Only the app requires the
+  photo: the rules still accept a barcode without one, so a phone on an older version does not lose its item.
+- Photo request: a worker who cannot find the barcode sends a photo instead (`unknownItems` with `barcode: ""` and
+  `photo` = JPEG data URL ≤ 200k chars, compressed client-side by `lib/photo.ts`; no Firebase Storage on the free plan).
+  The admin sees the picture in "לא מוכרים" and links it to a catalog מקט: counted under the product's own barcode, no alias.
 - `Product` = `{ sku, barcode, description, location, extra: Record<string,string> }`
   (`extra` keeps every other column of the original Excel). Optional `barcodes: {barcode, role, content, seq}[]`
   = rows of the "ברקודים כפולים" sheet (Android BarcodeEntity), indexed in `loadCatalog` (`byBarcode`, `info`, `barcodeRows`).
   `sku` (מקט) is ALWAYS a string — never lose leading zeros.
 - Catalog is chunked (not one doc per product) to stay far below the free-tier read quota:
   a worker loads all chunks once per `catalogVersion` and caches them (Firestore persistent
-  cache). Upload of a new Excel: write chunks with `version = old+1`, then bump
-  `config/settings.catalogVersion`/`catalogChunks`, then delete stale chunks.
+  cache). Upload of a new Excel: write chunks with `version = old+1` under new ids (`v{version}_{idx}`, never over the
+  chunks in use), then bump `config/settings.catalogVersion`/`catalogChunks`, then delete the old chunks. A load whose
+  chunk count does not match `catalogChunks` is refused rather than counted against.
 - `countId` = `${location}__${sku}__${barcode}` (lib/counts.ts, like Android's (sku, location, barcode) row; a package
   and a unit barcode on one shelf are two rows). Old `${location}__${sku}` docs are still read. A second worker
   counting the same row overwrites it (last-write-wins). Scanning a מקט instead of a barcode counts under the primary barcode.
@@ -82,6 +100,42 @@ Import: first sheet `מקט`, `ברקוד` required (`תאור`, `מיקום` op
   taken areas are shown disabled; worker can release theirs).
 - Admin toggles the mode in the panel. An area may define `locationPrefixes`; when a worker
   scans a shelf QR outside their area's prefixes, show a warning (allow override).
+
+## Finished-location lock (worker)
+- A location is **finished** for a worker once they have a count there and it is not their active location
+  (`finishedLocations` in `worker/logic.ts`; compared trimmed + upper-case). Workers' `Counting` runs with `lockFinished`;
+  the admin's "ספירה" tab does not, so admin views are unchanged.
+- "המיקומים שלי" lists finished locations only as "✓ נספר" (no items, nothing to tap). Typing a finished location —
+  in the manual field or the scanner's manual fallback — is refused: "המיקום הזה כבר נספר — סרוק את ה-QR של המיקום כדי להוסיף".
+- Scanning the location's QR (live or from a photo) reopens it for a **recount**: earlier counts stay hidden (no list, no
+  "כבר נספר" figure, no edit/delete); a new quantity **replaces** the earlier one (the last count wins, whoever made it);
+  the screen shows only what was counted on this visit (kept in localStorage `revisitLocation:*`).
+- This is a **UI-level lock**. Rules cannot enforce it cheaply: "finished" is not stored on the server, the unlock
+  (a QR scan) happens only on the phone, and workers may read counts by location/area/uid for the live lists,
+  `PendingWrites` and the area total.
+
+## Shelf lock (one person per shelf)
+- Opening a location takes `shelfLocks/{location}` `{ location, uid, userName, at }` in a transaction
+  (`worker/shelfLock.ts`, admin counting included). Anyone else sees "המדף נעול" and gets in by themselves once it is free.
+- Released by "סיים מיקום" / "מיקום הבא", by an admin (tab "התקדמות", or on the locked shelf), or taken over after 30
+  minutes without a count (each count renews it, at most one write per 5 minutes).
+- Offline it cannot be checked: counting continues with a warning. `counts` rules do not enforce the lock, so a count made
+  offline is never refused; the last write wins.
+
+## Unusual shelves (alerts)
+- Limits in `lib/anomalies.ts`. Checked on the worker's phone at each save (`Counting` with `watchShelves`); the admin's own
+  counting is not checked. No Cloud Functions, so nothing is sent when the admin panel is closed: the alert waits.
+- **More than 10 מקטים** by one worker on one shelf: the count is saved, then `alerts/{id}` (`type: "shelf"`) and
+  `users/{uid}.hold = { alertId, location, at }` are written together. The worker sees only "wait for the admin"; rules
+  refuse their counts and unknown items while `hold` is set, and only an admin can clear it. No extra reads: the user doc
+  is already listened to and already read by the `counts` rule. A count still queued offline on another tab is refused too.
+- **More than 3 shelves in a row with more than 7 מקטים each**: `type: "streak"`, information only. Deterministic id, so
+  one run alerts at its 4th, 8th, ... shelf.
+- Admin: `AlertPopup` over every tab (sound + vibration), tab "חריגים" (open alerts, loaded shelves, figures per worker,
+  history). `resolveHold` is one transaction: keep/delete the shelf's count and release/block the worker. Keep adds the
+  shelf to `users/{uid}.allowedShelves` (not stopped there again); deleted rows are recorded on the alert.
+- The count reset clears alerts, holds and allowed shelves.
+- Deploy `firestore.rules` together with the site: with old rules the alert and the hold are refused (counts are still saved).
 
 ## Security rules (summary — `web/firestore.rules`)
 - `isAdmin()` = uid in `config/admins.uids`. `config/admins` write: only `owner` (who must stay in

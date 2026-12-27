@@ -3,7 +3,7 @@ import { afterAll, beforeAll, beforeEach, describe, it } from "vitest";
 import {
   assertFails, assertSucceeds, initializeTestEnvironment, type RulesTestEnvironment,
 } from "@firebase/rules-unit-testing";
-import { arrayRemove, arrayUnion, deleteDoc, deleteField, doc, getDoc, setDoc, serverTimestamp, updateDoc } from "firebase/firestore";
+import { arrayRemove, arrayUnion, deleteDoc, deleteField, doc, getDoc, setDoc, serverTimestamp, updateDoc, writeBatch } from "firebase/firestore";
 
 let env: RulesTestEnvironment;
 const TOKEN = "tok123";
@@ -22,7 +22,8 @@ async function seed(areaMode: "assigned" | "self" = "assigned") {
   await env.withSecurityRulesDisabled(async (ctx) => {
     const db = ctx.firestore();
     await setDoc(doc(db, "config/admins"), { uids: ["admin"] });
-    await setDoc(doc(db, "config/settings"), { joinToken: TOKEN, areaMode, catalogVersion: 1, catalogChunks: 1 });
+    await setDoc(doc(db, "config/join"), { token: TOKEN });
+    await setDoc(doc(db, "config/settings"), { areaMode, catalogVersion: 1, catalogChunks: 1 });
     await setDoc(doc(db, "areas/a1"), { name: "A", locationPrefixes: ["A"], assignedUid: null });
     await setDoc(doc(db, "areas/a2"), { name: "B", locationPrefixes: ["B"], assignedUid: "other" });
     await setDoc(doc(db, "users/w1"), { name: "w", phone: "1", status: "approved", areaId: "a1", joinToken: TOKEN });
@@ -185,10 +186,27 @@ describe("unknown barcodes", () => {
     }
     await assertSucceeds(setDoc(doc(as("admin"), "barcodeAliases/123"), { sku: "Z", createdAt: serverTimestamp() }));
   });
-  it("nobody creates new מקטים: extraProducts is read-only, even for the admin", async () => {
-    await assertFails(setDoc(doc(as("admin"), "extraProducts/NEW"), { sku: "NEW", barcode: "1", description: "", location: "", extra: {} }));
-    await assertFails(setDoc(doc(as("admin"), "extraProducts/X1"), { sku: "X1", barcode: "2", description: "", location: "", extra: {} }));
+  const manual = (sku: string, by = "admin", more: Record<string, unknown> = {}) => ({
+    sku, barcode: "1", description: "מוצר", location: "", extra: {}, manual: true, createdBy: by, createdAt: serverTimestamp(), ...more,
+  });
+  it("owner adds a manual מקט; a worker cannot", async () => {
+    await assertSucceeds(setDoc(doc(as("admin"), "extraProducts/NEW"), manual("NEW", "admin", { barcodes: [{ barcode: "2", role: "בודד", content: 0, seq: 0 }] })));
+    await assertFails(setDoc(doc(as("w1"), "extraProducts/W"), manual("W", "w1")));
+    await assertFails(setDoc(doc(as("p1"), "extraProducts/W"), manual("W", "p1")));
+  });
+  it("manual מקט must be marked manual, match its id, be by the writer and carry only known fields", async () => {
+    await assertFails(setDoc(doc(as("admin"), "extraProducts/N1"), { sku: "N1", barcode: "1", description: "", location: "", extra: {} }));
+    await assertFails(setDoc(doc(as("admin"), "extraProducts/N2"), manual("OTHER")));
+    await assertFails(setDoc(doc(as("admin"), "extraProducts/N3"), manual("N3", "w1")));
+    await assertFails(setDoc(doc(as("admin"), "extraProducts/N4"), manual("N4", "admin", { evil: 1 })));
+  });
+  it("an existing מקט is never overwritten; legacy docs stay immutable", async () => {
+    await assertFails(setDoc(doc(as("admin"), "extraProducts/X1"), manual("X1")));
     await assertFails(deleteDoc(doc(as("admin"), "extraProducts/X1")));
+    await assertSucceeds(setDoc(doc(as("admin"), "extraProducts/M1"), manual("M1")));
+    await assertFails(setDoc(doc(as("admin"), "extraProducts/M1"), manual("M1", "admin", { description: "x" })));
+    await assertFails(deleteDoc(doc(as("w1"), "extraProducts/M1")));
+    await assertSucceeds(deleteDoc(doc(as("admin"), "extraProducts/M1")));
   });
 });
 
@@ -214,9 +232,16 @@ describe("co-admins", () => {
     await assertFails(updateDoc(ref("co"), { owner: "co" }));
     await assertFails(updateDoc(ref("co"), { uids: arrayRemove("admin") }));
   });
+  it("co-admin cannot import the catalog; the owner can", async () => {
+    await assertFails(setDoc(doc(as("co"), "catalog/0"), { idx: 0, version: 2, products: [] }));
+    await assertFails(deleteDoc(doc(as("co"), "catalog/0")));
+    await assertSucceeds(setDoc(doc(as("admin"), "catalog/0"), { idx: 0, version: 2, products: [] }));
+    const m = (by: string) => ({ sku: "C9", barcode: "", description: "", location: "", extra: {}, manual: true, createdBy: by });
+    await assertFails(setDoc(doc(as("co"), "extraProducts/C9"), m("co")));
+    await assertSucceeds(setDoc(doc(as("admin"), "extraProducts/C9"), m("admin")));
+  });
   it("co-admin has full panel rights otherwise", async () => {
     const db = as("co");
-    await assertSucceeds(setDoc(doc(db, "catalog/0"), { idx: 0, version: 2, products: [] }));
     await assertSucceeds(updateDoc(doc(db, "users/p1"), { status: "approved", areaId: "a1" }));
     await assertSucceeds(updateDoc(doc(db, "config/settings"), { areaMode: "self" }));
   });
@@ -353,5 +378,140 @@ describe.skipIf(!hasResets)("resets audit log", () => {
     await assertFails(deleteDoc(doc(fresh("admin"), "resets/r1")));
     await assertSucceeds(getDoc(doc(as("co"), "resets/r1")));
     await assertFails(getDoc(doc(as("w1"), "resets/r1")));
+  });
+});
+
+describe("security hardening", () => {
+  beforeEach(() => seed());
+  it("join token is not readable by workers or anonymous users, only admins", async () => {
+    await assertFails(getDoc(doc(as("w1"), "config/join")));
+    await assertFails(getDoc(doc(as("anon"), "config/join")));
+    await assertSucceeds(getDoc(doc(as("admin"), "config/join")));
+    await assertFails(setDoc(doc(as("w1"), "config/join"), { token: "x" }));
+  });
+  it("legacy settings.joinToken still works until migrated", async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await deleteDoc(doc(db, "config/join"));
+      await setDoc(doc(db, "config/settings"), { joinToken: TOKEN, areaMode: "assigned" });
+    });
+    const u = { name: "n", phone: "1", status: "pending", areaId: null, joinToken: TOKEN, createdAt: serverTimestamp() };
+    await assertSucceeds(setDoc(doc(as("new1"), "users/new1"), u));
+    await assertFails(setDoc(doc(as("new2"), "users/new2"), { ...u, joinToken: "bad" }));
+  });
+  it("no token configured at all: nobody can join", async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await deleteDoc(doc(db, "config/join"));
+      await setDoc(doc(db, "config/settings"), { areaMode: "assigned" });
+    });
+    await assertFails(setDoc(doc(as("new1"), "users/new1"),
+      { name: "n", phone: "1", status: "pending", areaId: null, joinToken: "", createdAt: serverTimestamp() }));
+  });
+  it("join document rejects extra fields and oversized values", async () => {
+    const u = { name: "n", phone: "1", status: "pending", areaId: null, joinToken: TOKEN, createdAt: serverTimestamp() };
+    await assertFails(setDoc(doc(as("new1"), "users/new1"), { ...u, isAdmin: true }));
+    await assertFails(setDoc(doc(as("new2"), "users/new2"), { ...u, name: "x".repeat(101) }));
+    await assertFails(setDoc(doc(as("new3"), "users/new3"), { ...u, name: "" }));
+  });
+  it("worker count must have valid types, ranges and no extra fields", async () => {
+    const ok = countData("w1", "a1");
+    await assertFails(setDoc(doc(as("w1"), "counts/V__1"), { ...ok, quantity: -1 }));
+    await assertFails(setDoc(doc(as("w1"), "counts/V__2"), { ...ok, quantity: "5" }));
+    await assertFails(setDoc(doc(as("w1"), "counts/V__3"), { ...ok, quantity: 1e12 }));
+    await assertFails(setDoc(doc(as("w1"), "counts/V__4"), { ...ok, quantityType: "other" }));
+    await assertFails(setDoc(doc(as("w1"), "counts/V__5"), { ...ok, description: "x".repeat(301) }));
+    await assertFails(setDoc(doc(as("w1"), "counts/V__6"), { ...ok, extra: "x" }));
+    await assertSucceeds(setDoc(doc(as("w1"), "counts/V__7"), ok));
+  });
+  it("worker unknown item must be well-formed", async () => {
+    const ok = { barcode: "123", description: "d", quantity: 2, location: "A-1", areaId: "a1", uid: "w1", userName: "w", status: "open", createdAt: serverTimestamp() };
+    await assertFails(setDoc(doc(as("w1"), "unknownItems/u1"), { ...ok, quantity: 0 }));
+    await assertFails(setDoc(doc(as("w1"), "unknownItems/u2"), { ...ok, barcode: "9".repeat(501) }));
+    await assertFails(setDoc(doc(as("w1"), "unknownItems/u3"), { ...ok, note: "x" }));
+    await assertSucceeds(setDoc(doc(as("w1"), "unknownItems/u4"), ok));
+  });
+  it("worker may send a photo instead of a barcode, but only a small JPEG", async () => {
+    const photo = "data:image/jpeg;base64," + "A".repeat(1000);
+    const ok = { barcode: "", photo, description: "d", quantity: 2, location: "A-1", areaId: "a1", uid: "w1", userName: "w", status: "open", createdAt: serverTimestamp() };
+    await assertSucceeds(setDoc(doc(as("w1"), "unknownItems/p1"), ok));
+    await assertFails(setDoc(doc(as("w1"), "unknownItems/p2"), (({ photo: _p, ...noPhoto }) => noPhoto)(ok))); // no barcode and no photo: nothing to identify the product
+    await assertFails(setDoc(doc(as("w1"), "unknownItems/p3"), { ...ok, photo: "data:image/jpeg;base64," + "A".repeat(200_000) }));
+    await assertFails(setDoc(doc(as("w1"), "unknownItems/p4"), { ...ok, photo: "http://evil.example/x.jpg" }));
+  });
+});
+
+describe("shelf locks", () => {
+  beforeEach(async () => {
+    await seed();
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), "users/w2"), { name: "x", phone: "3", status: "approved", areaId: null, joinToken: TOKEN });
+    });
+  });
+  const lock = (uid: string) => ({ location: "A-1", uid, userName: uid, at: serverTimestamp() });
+  const heldBy = (uid: string, minutesAgo: number) => env.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), "shelfLocks/A-1"), { ...lock(uid), at: new Date(Date.now() - minutesAgo * 60_000) });
+  });
+  it("a free shelf is taken by its holder only, and others cannot take or release it", async () => {
+    await assertFails(setDoc(doc(as("w1"), "shelfLocks/A-1"), lock("w2")));
+    await assertFails(setDoc(doc(as("p1"), "shelfLocks/A-1"), lock("p1")));
+    await assertFails(setDoc(doc(as("w1"), "shelfLocks/A-1"), { ...lock("w1"), at: new Date(Date.now() + 9e6) }));
+    await assertSucceeds(setDoc(doc(as("w1"), "shelfLocks/A-1"), lock("w1")));
+    await assertFails(setDoc(doc(as("w2"), "shelfLocks/A-1"), lock("w2")));
+    await assertFails(deleteDoc(doc(as("w2"), "shelfLocks/A-1")));
+    await assertSucceeds(updateDoc(doc(as("w1"), "shelfLocks/A-1"), { at: serverTimestamp() }));
+    await assertSucceeds(deleteDoc(doc(as("w1"), "shelfLocks/A-1")));
+  });
+  it("a lock left for 30 minutes can be taken over; an admin can always release", async () => {
+    await heldBy("w1", 29);
+    await assertFails(setDoc(doc(as("w2"), "shelfLocks/A-1"), lock("w2")));
+    await heldBy("w1", 31);
+    await assertSucceeds(setDoc(doc(as("w2"), "shelfLocks/A-1"), lock("w2")));
+    await assertSucceeds(deleteDoc(doc(as("admin"), "shelfLocks/A-1")));
+  });
+});
+
+describe("alerts and holds", () => {
+  beforeEach(() => seed());
+  const alert = (uid: string, extra = {}) => ({
+    type: "shelf", uid, userName: uid, location: "A-1", skus: 11, status: "open", createdAt: serverTimestamp(), ...extra });
+  const holdMyself = (uid: string, target = uid, id = "x1") => {
+    const db = as(uid), b = writeBatch(db);
+    b.set(doc(db, "alerts", id), alert(uid));
+    b.update(doc(db, "users", target), { hold: { alertId: id, location: "A-1", at: serverTimestamp() } });
+    return b.commit();
+  };
+  it("a worker stops only themselves, together with the alert", async () => {
+    await assertFails(updateDoc(doc(as("w1"), "users/w1"), { hold: { alertId: "none", location: "A-1", at: serverTimestamp() } }));
+    await assertFails(holdMyself("w1", "p1"));
+    await assertFails(holdMyself("p1"));
+    await assertSucceeds(holdMyself("w1"));
+  });
+  it("while held: no counts, no deletes, no unknown items, and no way out but the admin", async () => {
+    await assertSucceeds(setDoc(doc(as("w1"), "counts/c1"), countData("w1", "a1")));
+    await holdMyself("w1");
+    await assertFails(setDoc(doc(as("w1"), "counts/c2"), countData("w1", "a1")));
+    await assertFails(deleteDoc(doc(as("w1"), "counts/c1")));
+    await assertFails(setDoc(doc(as("w1"), "unknownItems/u1"), { barcode: "9", description: "", quantity: 1, location: "A-1", areaId: "a1",
+      uid: "w1", userName: "w", status: "open", createdAt: serverTimestamp() }));
+    await assertFails(updateDoc(doc(as("w1"), "users/w1"), { hold: deleteField() }));
+    await assertFails(updateDoc(doc(as("w1"), "users/w1"), { hold: null }));
+    await assertSucceeds(updateDoc(doc(as("w1"), "users/w1"), { lastSeen: serverTimestamp() }));
+    await assertSucceeds(updateDoc(doc(as("admin"), "users/w1"), { hold: deleteField(), allowedShelves: ["A-1"] }));
+    await assertSucceeds(setDoc(doc(as("w1"), "counts/c2"), countData("w1", "a1")));
+  });
+  it("a worker cannot approve shelves for themselves, or read or change alerts", async () => {
+    await assertFails(updateDoc(doc(as("w1"), "users/w1"), { allowedShelves: ["A-1"] }));
+    await assertFails(setDoc(doc(as("w1"), "alerts/x2"), alert("other")));
+    await assertFails(setDoc(doc(as("w1"), "alerts/x2"), alert("w1", { status: "done" })));
+    await assertSucceeds(setDoc(doc(as("w1"), "alerts/x2"), alert("w1")));
+    await assertFails(getDoc(doc(as("w1"), "alerts/x2")));
+    await assertFails(setDoc(doc(as("w1"), "alerts/x2"), alert("w1", { type: "streak" })));
+    await assertFails(deleteDoc(doc(as("w1"), "alerts/x2")));
+  });
+  it("an admin decides once", async () => {
+    await setDoc(doc(as("w1"), "alerts/x3"), alert("w1"));
+    await assertSucceeds(updateDoc(doc(as("admin"), "alerts/x3"), { status: "done" }));
+    await assertFails(updateDoc(doc(as("admin"), "alerts/x3"), { countAction: "delete" }));
   });
 });

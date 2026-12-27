@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { EmailAuthProvider, reauthenticateWithCredential } from "firebase/auth";
 import {
-  addDoc, collection, doc, setDoc, getCountFromServer, getDocs, onSnapshot, serverTimestamp, writeBatch, type DocumentReference,
+  addDoc, collection, deleteField, doc, setDoc, getCountFromServer, getDocs, onSnapshot, serverTimestamp, writeBatch, type WriteBatch,
 } from "firebase/firestore";
 import { auth, db } from "../firebase";
 import Button from "../ui/Button";
@@ -59,17 +59,24 @@ export default function ResetSection() {
       }
       setPw(""); // never keep the password
       if (backup) await downloadExportFiles();
-      const [cSnap, uSnap] = await Promise.all([getDocs(collection(db, "counts")), getDocs(collection(db, "unknownItems"))]);
-      const refs: DocumentReference[] = [...cSnap.docs.map((d) => d.ref), ...uSnap.docs.map((d) => d.ref)];
+      const [cSnap, uSnap, aSnap, users] = await Promise.all(["counts", "unknownItems", "alerts", "users"].map((c) => getDocs(collection(db, c))));
+      const ops: ((b: WriteBatch) => void)[] = [
+        ...[...cSnap.docs, ...uSnap.docs].map((d) => (b: WriteBatch) => { b.delete(d.ref); }),
+        // the alerts and what was decided on them are about the counts being wiped; workers waiting on one are let go,
+        // before the alerts go, so nobody is left stopped with no alert to decide on
+        ...users.docs.filter((d) => d.data().hold || d.data().allowedShelves)
+          .map((d) => (b: WriteBatch) => { b.update(d.ref, { hold: deleteField(), allowedShelves: deleteField() }); }),
+        ...aSnap.docs.map((d) => (b: WriteBatch) => { b.delete(d.ref); }),
+      ];
       await addDoc(collection(db, "resets"), {
         by: me.uid, byEmail: me.email, at: serverTimestamp(), counts: cSnap.size, unknownItems: uSnap.size,
       });
-      setProgress({ done: 0, total: refs.length });
-      for (let i = 0; i < refs.length; i += BATCH) {
+      setProgress({ done: 0, total: ops.length });
+      for (let i = 0; i < ops.length; i += BATCH) {
         const b = writeBatch(db);
-        refs.slice(i, i + BATCH).forEach((r) => b.delete(r));
+        ops.slice(i, i + BATCH).forEach((op) => op(b));
         await b.commit();
-        setProgress({ done: Math.min(i + BATCH, refs.length), total: refs.length });
+        setProgress({ done: Math.min(i + BATCH, ops.length), total: ops.length });
       }
       setDone(true);
       setOpen(false);
@@ -87,7 +94,7 @@ export default function ResetSection() {
       <h2 style={{ color: "#c62828" }}>איפוס ספירת מלאי</h2>
       <p className="muted">
         {totals ? `יימחקו ${totals.counts} שורות ספירה ו-${totals.unknown} פריטים לא מוכרים.` : "מוחק את כל הספירות והפריטים הלא מוכרים."}
-        {" "}הקטלוג, האזורים, העובדים וההגדרות נשארים.
+        {" "}גם היסטוריית ההתראות על מדפים חריגים תימחק. הקטלוג, האזורים, העובדים וההגדרות נשארים.
       </p>
       {done && <Notice kind="success">הספירה אופסה</Notice>}
       <Button variant="danger" onClick={() => { setDone(false); setOpen(true); }} disabled={busy}>אפס ספירה</Button>

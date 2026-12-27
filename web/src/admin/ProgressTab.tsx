@@ -5,7 +5,10 @@ import { db } from "../firebase";
 import Button from "../ui/Button";
 import { Notice } from "../ui/Notice";
 import { loadCatalog, type Catalog } from "../lib/catalog";
-import { useAreas, useCounts } from "./hooks";
+import { parseQty } from "../worker/logic";
+import { lockExpired, lockRef, type ShelfLock } from "../worker/shelfLock";
+import { byShelf } from "./lookup";
+import { useAreas, useCounts, useShelfLocks } from "./hooks";
 import { computeStats, fmtTime, lastCounts, searchCounts, uncountedProducts, type CountRow } from "./logic";
 
 export default function ProgressTab() {
@@ -21,8 +24,9 @@ export default function ProgressTab() {
   const run = async (f: () => Promise<unknown>) => { setErr(""); try { await f(); } catch (e) { setErr((e as Error).message); } };
   const edit = (c: CountRow) => {
     const v = prompt(`כמות יחידות חדשה עבור ${c.sku} ב-${c.location}`, String(c.quantity));
-    const n = v === null ? NaN : Number(v);
-    if (!Number.isFinite(n) || n < 0) return;
+    if (v === null) return;
+    const n = parseQty(v); // an empty field is not a zero
+    if (n === null) { setErr("הכמות לא שונתה: יש להזין מספר שלם (0 ומעלה)"); return; }
     run(() => updateDoc(doc(db, "counts", c.id), unitsPatch(n)));
   };
   const del = (c: CountRow) => confirm("למחוק את הספירה?") && run(() => deleteDoc(doc(db, "counts", c.id)));
@@ -32,8 +36,10 @@ export default function ProgressTab() {
       {err && <Notice kind="error">{err}</Notice>}
       <div className="stats">
         <div className="card stat"><b>{stats.skus}{catalog ? ` / ${total}` : ""}</b>
-          מקטים שנספרו: {stats.skus} מתוך {catalog ? total : "..."}{catalog && total ? ` (${Math.round((stats.skus / total) * 100)}%)` : ""}</div>
+          מקטים שנספרו: {stats.skus} מתוך {catalog ? total : "..."}{catalog && total ? ` (${Math.round((stats.skus / total) * 100)}%)` : ""}
+          {catalog && total > 0 && <div className="progress" role="progressbar" aria-valuenow={Math.round((stats.skus / total) * 100)} aria-valuemin={0} aria-valuemax={100}><span style={{ width: `${Math.min(100, (stats.skus / total) * 100)}%` }} /></div>}</div>
       </div>
+      <LockedShelves onError={setErr} />
       <div className="card"><h3>לפי אזור</h3>
         <Table head={["אזור", "מקטים", "שורות"]} rows={stats.byArea.map((a) => [a.label, a.skus, a.lines])} /></div>
       <div className="card"><h3>לפי עובד</h3>
@@ -58,9 +64,28 @@ export default function ProgressTab() {
             <Button className="sm" variant="danger" onClick={() => del(c)}>מחק</Button>
           </div>
         ))}
-        {!rows.length && <p className="muted">אין ספירות.</p>}
+        {!rows.length && <div className="empty">אין ספירות עדיין.</div>}
       </div>
     </>
+  );
+}
+
+/** Shelves someone is counting on right now; the admin can free one (e.g. a worker who went home mid-shelf). */
+function LockedShelves({ onError }: { onError: (s: string) => void }) {
+  const locks = useShelfLocks().filter((l) => !lockExpired(l)).sort((a, b) => byShelf(a.location, b.location));
+  if (!locks.length) return null;
+  const free = (l: ShelfLock) => confirm(`לשחרר את המדף ${l.location}? ${l.userName} סופר בו עכשיו.`)
+    && deleteDoc(lockRef(l.location)).catch((e) => onError((e as Error).message));
+  return (
+    <div className="card" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+      <h3>🔒 מדפים בספירה עכשיו ({locks.length})</h3>
+      {locks.map((l) => (
+        <div key={l.location} className="row spread">
+          <span><b dir="ltr">{l.location}</b> · {l.userName}</span>
+          <Button className="sm" variant="secondary" onClick={() => free(l)}>שחרר נעילה</Button>
+        </div>
+      ))}
+    </div>
   );
 }
 

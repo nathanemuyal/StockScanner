@@ -48,3 +48,13 @@ describe("parseQty", () => {
     expect(parseQty("1.5")).toBeNull();
   });
 });
+
+describe("joinTokenFromQr", () => {
+  it("reads the token of a join link and rejects anything else", async () => {
+    const { joinTokenFromQr } = await import("../src/worker/logic");
+    expect(joinTokenFromQr("https://stock-scanner-64479.web.app/join?t=abc123")).toBe("abc123");
+    expect(joinTokenFromQr("  https://x.example/join?t=a%20b ")).toBe("a b");
+    expect(joinTokenFromQr("https://x.example/join")).toBeNull();
+    expect(joinTokenFromQr("A-01-02")).toBeNull();
+  });
+});

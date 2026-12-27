@@ -101,10 +101,11 @@ export async function seedBase(opts: { areaMode?: "assigned" | "self"; catalog?:
   await clearAll();
   const uid = await createAuthUser(ADMIN.email, ADMIN.password);
   await setDocRest("config/admins", { uids: [uid], owner: uid, members: { [uid]: { email: ADMIN.email, addedAt: "x" } } });
-  await setDocRest("config/settings", { joinToken: JOIN_TOKEN, areaMode: opts.areaMode ?? "assigned" });
+  await setDocRest("config/join", { token: JOIN_TOKEN });
+  await setDocRest("config/settings", { areaMode: opts.areaMode ?? "assigned" });
   if (opts.catalog !== false) {
     await seedCatalog();
-    await setDocRest("config/settings", { joinToken: JOIN_TOKEN, areaMode: opts.areaMode ?? "assigned", catalogVersion: 1, catalogChunks: 1, catalogFileName: "catalog.xlsx" });
+    await setDocRest("config/settings", { areaMode: opts.areaMode ?? "assigned", catalogVersion: 1, catalogChunks: 1, catalogFileName: "catalog.xlsx" });
   }
   for (const [i, name] of (opts.areas ?? []).entries()) {
     await setDocRest(`areas/area${i + 1}`, { name, locationPrefixes: [`${String.fromCharCode(65 + i)}-`], assignedUid: null });
@@ -156,17 +157,22 @@ export async function enterBarcode(page: Page, code: string) {
   await page.getByPlaceholder("או הקלד ברקוד").fill(code);
   await page.getByRole("button", { name: "אישור" }).click();
 }
-/** After saving, the app opens the camera scanner automatically; close it. */
-export async function closeScanner(page: Page) {
-  const b = page.getByRole("button", { name: "סגור" });
-  try { await b.waitFor({ state: "visible", timeout: 4000 }); await b.click(); } catch { /* scanner not opened */ }
-  await expect(b).toBeHidden();
+/** After saving a product the camera must stay closed: the screen is back on the shelf, ready for the next action. */
+/** A small real JPEG as the product photo the worker must take before sending an item to the admin. */
+export async function attachPhoto(page: Page) {
+  await page.locator('input[type="file"][capture]').setInputFiles("tests/fixtures/precision/label_upside_down_7290019629528.jpg");
+  await expect(page.getByAltText("תמונת המוצר")).toBeVisible();
+}
+
+export async function expectNoScanner(page: Page) {
+  await expect(page.getByRole("button", { name: "סרוק מוצר" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "סגור" })).toHaveCount(0);
 }
 export async function saveUnits(page: Page, qty: string) {
   await page.getByLabel("כמות יחידות").fill(qty);
   await page.getByRole("button", { name: "שמור והמשך" }).click();
   await expect(page.getByText("נשמר")).toBeVisible();
-  await closeScanner(page);
+  await expectNoScanner(page);
 }
 
 /** Approve a worker straight through Firestore (fast path for specs that are not about approval). */

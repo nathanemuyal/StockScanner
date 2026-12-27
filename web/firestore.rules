@@ -13,6 +13,11 @@ service cloud.firestore {
       return signedIn() && exists(/databases/$(database)/documents/config/admins)
         && adminDoc().data.get("owner", null) == request.auth.uid;
     }
+    // The owner, or (legacy config/admins without `owner`) the first admin: the one allowed to import the catalog.
+    function isOwnerOrFirst() {
+      return signedIn() && exists(/databases/$(database)/documents/config/admins)
+        && adminDoc().data.get("owner", adminDoc().data.uids[0]) == request.auth.uid;
+    }
     // Signed in (password re-entered) within the last 5 minutes.
     function recentLogin() {
       return request.time < timestamp.value(request.auth.token.auth_time * 1000) + duration.value(5, 'm');
@@ -23,6 +28,36 @@ service cloud.firestore {
       return signedIn()
         && exists(/databases/$(database)/documents/users/$(request.auth.uid))
         && myUser().status == "approved";
+    }
+
+    // Stopped after too many מקטים on one shelf, until an admin decides (users/{uid}.hold).
+    function notHeld() { return myUser().get("hold", null) == null; }
+
+    // The join token lives in config/join (admin-read only), not in config/settings, which every signed-in
+    // user (anonymous included) can read. Falls back to the legacy settings.joinToken until migrated.
+    function joinToken() {
+      return exists(/databases/$(database)/documents/config/join)
+        ? get(/databases/$(database)/documents/config/join).data.token
+        : settings().get("joinToken", null);
+    }
+    function str(v, max) { return v is string && v.size() <= max; }
+    function num(v, max) { return v is number && v >= 0 && v <= max; }
+    // Shape/size checks for what a (non-admin) worker may write.
+    function validCount(d) {
+      return d.keys().hasOnly(["sku", "barcode", "description", "location", "areaId", "uid", "userName",
+          "quantityType", "packageContent", "packageCount", "looseUnits", "quantity", "createdAt", "updatedAt"])
+        && str(d.sku, 64) && str(d.barcode, 500) && str(d.description, 300) && str(d.location, 64) && str(d.userName, 100)
+        && d.quantityType in ["יחידות", "אריזות", "מעורב"]
+        && num(d.packageContent, 1000000) && num(d.packageCount, 1000000) && num(d.looseUnits, 1000000)
+        && num(d.quantity, 10000000);
+    }
+    function validUnknown(d) {
+      return d.keys().hasOnly(["barcode", "photo", "description", "quantity", "location", "areaId", "uid", "userName", "status", "createdAt"])
+        && str(d.barcode, 500) && str(d.description, 300) && str(d.location, 64) && str(d.userName, 100)
+        // photo: a JPEG data URL (≤ MAX_PHOTO_CHARS in src/lib/photo.ts); without a barcode the photo is the whole request
+        && (!("photo" in d) || (str(d.photo, 200000) && d.photo.matches("^data:image/jpeg;base64,.*")))
+        && (d.barcode.size() > 0 || "photo" in d)
+        && d.quantity is number && d.quantity > 0 && d.quantity <= 10000000;
     }
 
     match /config/settings {
@@ -51,7 +86,7 @@ service cloud.firestore {
 
     match /catalog/{chunk} {
       allow read: if isApproved() || isAdmin();
-      allow write: if isAdmin();
+      allow write: if isOwnerOrFirst(); // importing a catalog is the owner's; co-admins can't replace it
     }
 
     match /areas/{areaId} {
@@ -73,7 +108,11 @@ service cloud.firestore {
       allow create: if signedIn() && request.auth.uid == uid
         && request.resource.data.status == "pending"
         && request.resource.data.areaId == null
-        && request.resource.data.joinToken == settings().joinToken;
+        && request.resource.data.keys().hasOnly(["name", "phone", "status", "areaId", "joinToken", "createdAt", "lastSeen"])
+        && str(request.resource.data.name, 100) && request.resource.data.name.size() > 0
+        && str(request.resource.data.phone, 20)
+        && joinToken() != null
+        && request.resource.data.joinToken == joinToken();
       allow update: if isAdmin()
         || (signedIn() && request.auth.uid == uid
             && (
@@ -81,6 +120,16 @@ service cloud.firestore {
               || (settings().areaMode == "self"
                   && resource.data.status == "approved"
                   && request.resource.data.diff(resource.data).affectedKeys().hasOnly(["lastSeen", "areaId"]))
+              // stop myself together with an open alert of mine; only an admin takes the hold off
+              || (resource.data.status == "approved"
+                  && resource.data.get("hold", null) == null
+                  && request.resource.data.diff(resource.data).affectedKeys().hasOnly(["hold"])
+                  && request.resource.data.hold is map
+                  && request.resource.data.hold.keys().hasOnly(["alertId", "location", "at"])
+                  && request.resource.data.hold.at == request.time
+                  && str(request.resource.data.hold.location, 64)
+                  && getAfter(/databases/$(database)/documents/alerts/$(request.resource.data.hold.alertId)).data.uid == uid
+                  && getAfter(/databases/$(database)/documents/alerts/$(request.resource.data.hold.alertId)).data.status == "open")
             ));
       allow delete: if isAdmin();
     }
@@ -89,7 +138,9 @@ service cloud.firestore {
       allow create: if isAdmin()
         || (isApproved()
             && request.resource.data.uid == request.auth.uid
-            && request.resource.data.status == "open");
+            && notHeld()
+            && request.resource.data.status == "open"
+            && validUnknown(request.resource.data));
       allow read: if isAdmin() || (isApproved() && resource.data.uid == request.auth.uid);
       allow update, delete: if isAdmin();
     }
@@ -99,10 +150,24 @@ service cloud.firestore {
       allow write: if isAdmin();
     }
 
-    // New מקטים are not allowed: only the uploaded catalog's מקטים. Old docs stay readable.
+    // מקטים missing from the Excel, added by hand by the owner (catalog tab) — the only way to create a מקט outside
+    // the import. Create only (an existing מקט doc is never overwritten), marked manual, by the owner; a manual one may
+    // be deleted by the owner. Older docs (no `manual`) stay read-only. Workers never write here.
     match /extraProducts/{sku} {
       allow read: if isApproved() || isAdmin();
-      allow write: if false;
+      allow create: if isOwnerOrFirst()
+        && request.resource.data.keys().hasOnly(["sku", "barcode", "description", "location", "extra", "barcodes",
+                                                 "manual", "createdBy", "createdAt"])
+        && request.resource.data.sku == sku && str(sku, 100) && sku.size() > 0
+        && request.resource.data.manual == true
+        && request.resource.data.createdBy == request.auth.uid
+        && str(request.resource.data.barcode, 100)
+        && str(request.resource.data.description, 500)
+        && str(request.resource.data.location, 100)
+        && request.resource.data.extra is map
+        && request.resource.data.get("barcodes", []) is list && request.resource.data.get("barcodes", []).size() <= 50;
+      allow delete: if isOwnerOrFirst() && resource.data.get("manual", false) == true;
+      allow update: if false;
     }
 
     // Audit log of count resets: only the owner right after re-authenticating; immutable.
@@ -112,13 +177,47 @@ service cloud.firestore {
       allow update, delete: if false;
     }
 
+    // Who is counting on a shelf right now (src/worker/shelfLock.ts). Taken only when free, already mine, or left
+    // without a count for 30 minutes; released by its holder or an admin. Counts themselves do not check it: a count
+    // made offline must still be saved when the connection returns.
+    match /shelfLocks/{shelf} {
+      function stale() { return request.time > resource.data.at + duration.value(30, 'm'); }
+      allow read: if isApproved() || isAdmin();
+      allow create, update: if (isApproved() || isAdmin())
+        && request.resource.data.keys().hasOnly(["location", "uid", "userName", "at"])
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.at == request.time
+        && str(request.resource.data.location, 64) && str(request.resource.data.userName, 100)
+        && (resource == null || resource.data.uid == request.auth.uid || stale());
+      allow delete: if isAdmin() || (isApproved() && (resource.data.uid == request.auth.uid || stale()));
+    }
+
+    // Unusual counts (src/lib/anomalies.ts), raised by the worker's own app. An admin's decision is final: a handled
+    // alert does not change. Deleted only by the owner's count reset.
+    match /alerts/{id} {
+      allow read: if isAdmin();
+      allow create: if isApproved()
+        && request.resource.data.keys().hasOnly(["type", "uid", "userName", "location", "skus", "shelves", "inRow", "status", "createdAt"])
+        && request.resource.data.type in ["shelf", "streak"]
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.status == "open"
+        && request.resource.data.createdAt == request.time
+        && str(request.resource.data.userName, 100) && str(request.resource.data.location, 64)
+        && num(request.resource.data.skus, 100000) && num(request.resource.data.get("inRow", 0), 100000)
+        && request.resource.data.get("shelves", []) is list && request.resource.data.get("shelves", []).size() <= 20;
+      allow update: if isAdmin() && resource.data.status == "open";
+      allow delete: if isOwner();
+    }
+
     match /counts/{countId} {
       allow read: if isApproved() || isAdmin();
       allow create, update: if isAdmin()
         || (isApproved()
             && request.resource.data.uid == request.auth.uid
-            && request.resource.data.areaId == myUser().areaId);
-      allow delete: if isAdmin() || (isApproved() && resource.data.uid == request.auth.uid);
+            && notHeld()
+            && request.resource.data.areaId == myUser().areaId
+            && validCount(request.resource.data));
+      allow delete: if isAdmin() || (isApproved() && notHeld() && resource.data.uid == request.auth.uid);
     }
   }
 }

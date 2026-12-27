@@ -1,19 +1,47 @@
-import { useState } from "react";
-import { doc, writeBatch } from "firebase/firestore";
-import { db } from "../firebase";
+import { useEffect, useState } from "react";
+import { arrayRemove, arrayUnion, deleteField, doc, onSnapshot, serverTimestamp, updateDoc, writeBatch, type WriteBatch } from "firebase/firestore";
+import { auth, db } from "../firebase";
 import Button from "../ui/Button";
 import { Notice } from "../ui/Notice";
 import type { UserDoc, UserStatus } from "../types";
 import { useAreas, useCounts, useUsers } from "./hooks";
 import { fmtTime, sortUsers } from "./logic";
+import WorkerCounts from "./WorkerCounts";
 
 export default function WorkersTab() {
   const users = useUsers(), areas = useAreas(), counts = useCounts();
   const [err, setErr] = useState("");
   const run = async (f: () => Promise<unknown>) => { setErr(""); try { await f(); } catch (e) { setErr((e as Error).message); } };
 
+  // config/admins: only the owner may change it (rules), so only the owner sees the promote buttons.
+  const [adminUids, setAdminUids] = useState<string[]>([]);
+  const [owner, setOwner] = useState<string | null>(null);
+  useEffect(() => onSnapshot(doc(db, "config", "admins"), (s) => {
+    const d = s.data() as { uids?: string[]; owner?: string } | undefined;
+    setAdminUids(d?.uids ?? []); setOwner(d?.owner ?? d?.uids?.[0] ?? null);
+  }, () => undefined), []);
+  const isOwner = !!owner && auth.currentUser?.uid === owner;
+
+  const makeAdmin = (u: UserDoc) => confirm(
+    `להפוך את ${u.name} למנהל?\n\nהוא ייכנס לניהול ישירות מהטלפון שבו הוא רשום כעובד (7 לחיצות על הכותרת), בלי אימייל וסיסמה. ` +
+    `ההרשאה קשורה לדפדפן של הטלפון הזה: מי שמחזיק אותו פתוח מקבל גישת ניהול, ומחיקת נתוני הדפדפן מבטלת אותה.`,
+  ) && run(() => updateDoc(doc(db, "config", "admins"), {
+    uids: arrayUnion(u.uid), [`members.${u.uid}`]: { email: `${u.name} (עובד, ${u.phone})`, addedAt: serverTimestamp() },
+  }));
+  const removeAdmin = (u: UserDoc) => confirm(`להסיר את ${u.name} מהמנהלים? הוא יישאר עובד.`) && run(() => updateDoc(doc(db, "config", "admins"), {
+    uids: arrayRemove(u.uid), [`members.${u.uid}`]: deleteField(),
+  }));
+
+  // The admin list is separate from the worker list: blocking or deleting a promoted worker must also take them off
+  // config/admins (owner only, by the rules), in the same batch, or they would keep full admin access.
+  const isAdminUid = (u: UserDoc) => adminUids.includes(u.uid);
+  const dropAdmin = (b: WriteBatch, u: UserDoc) => {
+    if (isAdminUid(u)) b.update(doc(db, "config", "admins"), { uids: arrayRemove(u.uid), [`members.${u.uid}`]: deleteField() });
+  };
+
   const setStatus = (u: UserDoc, status: UserStatus) => run(async () => {
     const b = writeBatch(db);
+    if (status === "blocked") dropAdmin(b, u);
     b.update(doc(db, "users", u.uid), { status });
     if (status === "blocked" && u.areaId) { b.update(doc(db, "users", u.uid), { areaId: null }); b.update(doc(db, "areas", u.areaId), { assignedUid: null }); }
     await b.commit();
@@ -30,24 +58,29 @@ export default function WorkersTab() {
   const remove = (u: UserDoc) => confirm(`למחוק את ${u.name}? הספירות שלו יישארו.`) && run(async () => {
     const b = writeBatch(db);
     if (u.areaId) b.update(doc(db, "areas", u.areaId), { assignedUid: null });
+    dropAdmin(b, u);
     b.delete(doc(db, "users", u.uid));
     await b.commit();
   });
+
+  /** a worker who is also an admin can be blocked or deleted only by the owner (and the owner never) */
+  const canRemove = (u: UserDoc) => !isAdminUid(u) || (isOwner && u.uid !== owner);
 
   const list = sortUsers(users);
   return (
     <>
       {err && <Notice kind="error">{err}</Notice>}
-      {!list.length && <p className="muted">אין עובדים עדיין. הצג את קוד ההצטרפות בלשונית "QR הצטרפות".</p>}
+      {!list.length && <div className="empty">אין עובדים עדיין.<br />הציגו את קוד ההצטרפות בלשונית "QR הצטרפות".</div>}
       {list.map((u) => (
         <div className="card" key={u.uid} style={{ display: "flex", flexDirection: "column", gap: 10 }}>
           <div className="row spread">
-            <h3>{u.name}</h3>
+            <h3>{u.name}{adminUids.includes(u.uid) && " 🔑"}</h3>
             <span className={`badge ${u.status}`}>{{ pending: "ממתין", approved: "מאושר", blocked: "חסום" }[u.status]}</span>
           </div>
           <div className="muted">
             <a href={`tel:${u.phone}`}>{u.phone}</a> · נראה: {fmtTime(u.lastSeen)} · ספירות: {counts.filter((c) => c.uid === u.uid).length}
           </div>
+          {u.hold && <Notice kind="warning">✋ נעצר במדף <b dir="ltr">{u.hold.location}</b> וממתין להחלטה בלשונית "חריגים".</Notice>}
           <div className="row">
             {u.status === "pending" && <Button className="sm" onClick={() => setStatus(u, "approved")}>אשר</Button>}
             {u.status === "pending" && <Button className="sm" variant="danger" onClick={() => setStatus(u, "blocked")}>חסום</Button>}
@@ -57,12 +90,16 @@ export default function WorkersTab() {
                   <option value="">ללא אזור</option>
                   {areas.map((a) => <option key={a.id} value={a.id}>{a.name}{a.assignedUid && a.assignedUid !== u.uid ? " (תפוס)" : ""}</option>)}
                 </select>
-                <Button className="sm" variant="secondary" onClick={() => setStatus(u, "blocked")}>חסום</Button>
+                {canRemove(u) && <Button className="sm" variant="secondary" onClick={() => setStatus(u, "blocked")}>חסום</Button>}
               </>
             )}
             {u.status === "blocked" && <Button className="sm" variant="secondary" onClick={() => setStatus(u, "approved")}>בטל חסימה</Button>}
-            <Button className="sm" variant="danger" onClick={() => remove(u)}>מחק</Button>
+            {isOwner && u.uid !== owner && (isAdminUid(u)
+              ? <Button className="sm" variant="secondary" onClick={() => removeAdmin(u)}>הסר ממנהלים</Button>
+              : u.status === "approved" && <Button className="sm" variant="secondary" onClick={() => makeAdmin(u)}>הפוך למנהל</Button>)}
+            {canRemove(u) && <Button className="sm" variant="danger" onClick={() => remove(u)}>מחק</Button>}
           </div>
+          {isOwner && <WorkerCounts user={u} counts={counts} />}
         </div>
       ))}
     </>

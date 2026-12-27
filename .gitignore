@@ -14,3 +14,6 @@ local.properties
 
 # MkDocs documentation site (generated, local-only)
 /site/
+
+# local business data (barcode references), never commit
+/reference/

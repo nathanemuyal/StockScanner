@@ -2,15 +2,21 @@ import { useEffect, useMemo, useState } from "react";
 import { collection, deleteDoc, doc, onSnapshot, query, serverTimestamp, setDoc, where } from "firebase/firestore";
 import { db } from "../firebase";
 import type { Area, CountDoc, Product, UnknownItem, UserDoc } from "../types";
-import { defineBarcode, loadCatalog, type Catalog } from "../lib/catalog";
-import { findCatalogCode, nearCatalogCodes } from "../lib/codeMatch";
+import { aliasData, aliasRef, defineBarcode, loadCatalog, refreshCatalog, type Catalog } from "../lib/catalog";
+import { findCatalogCode } from "../lib/codeMatch";
 import { locationInArea } from "../lib/areas";
-import Screen from "../ui/Screen";
+import { compressPhoto } from "../lib/photo";
+import { Link } from "react-router-dom";
+import Screen, { Loading } from "../ui/Screen";
 import Button from "../ui/Button";
 import { Notice, Toast } from "../ui/Notice";
 import Scanner from "./Scanner";
 import QuantityForm from "./QuantityForm";
 import { buildCountData, countId, legacyCountId, type CountQuantity } from "../lib/counts";
+import { LOCKED_LOCATION_MSG, finishedLocations, locationAccess, normLocation } from "./logic";
+import { useShelfLock } from "./shelfLock";
+import { reportAnomalies } from "./anomaly";
+import { checkSave } from "../lib/anomalies";
 import "./worker.css";
 
 type Mode = "idle" | "scanLoc" | "scanProd" | "search" | "qty";
@@ -19,30 +25,59 @@ interface Props {
   me: UserDoc; area: Area | null; onRelease?: () => void;
   /** admin: an unknown barcode can be tied to a מקט right here instead of going to the "לא מוכרים" queue */
   canDefine?: boolean;
+  /**
+   * worker: a location they finished is locked — no list of what they counted there, no going back by typing or
+   * tapping; only scanning its QR again lets them in, to count again (earlier counts stay hidden, the last count wins).
+   * The admin's own counting screen leaves this off.
+   */
+  lockFinished?: boolean;
+  /** worker: too many מקטים on a shelf stop the worker and alert the admins (lib/anomalies.ts) */
+  watchShelves?: boolean;
 }
 
-export default function Counting({ me, area, onRelease, canDefine }: Props) {
+/** Back at a finished location through its QR: what was counted on this visit (the earlier figures are not shown). */
+interface Revisit { location: string; added: { id: string; label: string; quantity: number }[] }
+
+export default function Counting({ me, area, onRelease, canDefine, lockFinished, watchShelves }: Props) {
   const [catalog, setCatalog] = useState<Catalog | null>(null);
   const [loadErr, setLoadErr] = useState(false);
   // Remember the active location on this phone, so closing the app mid-shelf doesn't lose it.
   const locKey = `activeLocation:${me.uid}:${me.areaId ?? ""}`;
   const [location, setLocationState] = useState<string | null>(() => {
-    try { return localStorage.getItem(locKey); } catch { return null; }
+    try { const v = localStorage.getItem(locKey); return v ? normLocation(v) : null; } catch { return null; }
   });
-  const setLocation = (v: string | null) => {
+  const revisitKey = `revisitLocation:${me.uid}:${me.areaId ?? ""}`;
+  const [revisit, setRevisitState] = useState<Revisit | null>(() => {
+    try {
+      const r = JSON.parse(localStorage.getItem(revisitKey) ?? "null") as Revisit | null;
+      return r && r.location === location ? r : null;
+    } catch { return null; }
+  });
+  const setRevisit = (r: Revisit | null) => {
+    setRevisitState(r);
+    try { if (r) localStorage.setItem(revisitKey, JSON.stringify(r)); else localStorage.removeItem(revisitKey); } catch { /* storage unavailable */ }
+  };
+  const setLocation = (v: string | null, again = false) => {
     setLocationState(v);
+    setRevisit(v && again ? { location: v, added: [] } : null);
     try { if (v) localStorage.setItem(locKey, v); else localStorage.removeItem(locKey); } catch { /* storage unavailable */ }
   };
-  const [pendingLoc, setPendingLoc] = useState<string | null>(null); // outside-area warning
+  /** this worker is back at a location they had finished: a new count replaces the earlier one, which stays hidden */
+  const recount = !!lockFinished && !!revisit && revisit.location === location;
+  const [pendingLoc, setPendingLoc] = useState<{ loc: string; again: boolean } | null>(null); // outside-area warning
+  const [locked, setLocked] = useState<string | null>(null); // typed a finished location
   const [mode, setMode] = useState<Mode>("idle");
+  const lock = useShelfLock(location, me.uid, me.name);
+  /** the shelf is not mine to count on right now: someone else is there, or the check is still running */
+  const shelfBlocked = lock.state.kind === "checking" || lock.state.kind === "taken" || lock.state.kind === "released";
   const [product, setProduct] = useState<Product | null>(null);
   const [barcode, setBarcode] = useState(""); // the code actually scanned: the row is keyed by it, like Android
   const [counts, setCounts] = useState<(CountDoc & { id: string })[]>([]);
-  const [areaTotal, setAreaTotal] = useState(0);
   const [msg, setMsg] = useState<string | null>(null);
   const [notFound, setNotFound] = useState<string | null>(null);
+  /** the worker found no barcode on the product: the photo form is open */
+  const [photoReq, setPhotoReq] = useState(false);
   /** A code not in the catalog that is one or two characters off a catalog code: maybe a misread. */
-  const [suspect, setSuspect] = useState<{ code: string; near: { code: string; product: Product }[] } | null>(null);
   const [text, setText] = useState("");
   const [openUnknown, setOpenUnknown] = useState<UnknownItem[]>([]);
 
@@ -59,33 +94,55 @@ export default function Counting({ me, area, onRelease, canDefine }: Props) {
   useEffect(() => {
     if (!location) { setCounts([]); return; }
     return onSnapshot(query(collection(db, "counts"), where("location", "==", location)),
-      (s) => setCounts(s.docs.map((d) => ({ id: d.id, ...(d.data() as CountDoc) }))
-        .sort((a, b) => (b.updatedAt?.toMillis() ?? Infinity) - (a.updatedAt?.toMillis() ?? Infinity))),
+      (s) => {
+        setCounts(s.docs.map((d) => ({ id: d.id, ...(d.data() as CountDoc) }))
+          .sort((a, b) => (b.updatedAt?.toMillis() ?? Infinity) - (a.updatedAt?.toMillis() ?? Infinity)));
+      },
       () => setMsg("שגיאה בטעינת הספירות"));
   }, [location]);
-
-  useEffect(() => {
-    return onSnapshot(query(collection(db, "counts"), where("areaId", "==", me.areaId ?? null)),
-      (s) => setAreaTotal(new Set(s.docs.map((d) => d.data().sku)).size), () => undefined);
-  }, [me.areaId]);
 
   useEffect(() => {
     return onSnapshot(query(collection(db, "unknownItems"), where("uid", "==", me.uid), where("status", "==", "open")),
       (s) => setOpenUnknown(s.docs.map((d) => d.data() as UnknownItem)), () => undefined);
   }, [me.uid]);
+  // Every listener here costs one Firestore read per matching change on every phone, out of 50,000 free a day: listen
+  // only to this worker's own rows and to the open shelf, never to the whole team's counts.
+  // every location this worker has counted in, newest first (workers: finished ones are locked)
+  const [myCounts, setMyCounts] = useState<CountDoc[]>([]);
+  const [myCountsReady, setMyCountsReady] = useState(false);
+  useEffect(() => {
+    return onSnapshot(query(collection(db, "counts"), where("uid", "==", me.uid)),
+      (s) => { setMyCounts(s.docs.map((d) => d.data({ serverTimestamps: "estimate" }) as CountDoc)); setMyCountsReady(true); }, () => undefined);
+  }, [me.uid]);
+  /** this visit's counts that still exist: an admin may have deleted the shelf's count meanwhile */
+  const visited = useMemo(() => (revisit?.added ?? []).filter((a) => counts.some((c) => c.id === a.id)), [revisit, counts]);
+  const mySkus = useMemo(() => new Set(myCounts.map((c) => c.sku)).size, [myCounts]);
+  const finished = useMemo(() => finishedLocations(myCounts, location), [myCounts, location]);
+  const myLocations = useMemo(() => {
+    const m = new Map<string, { location: string; skus: Set<string>; last: number }>();
+    for (const c of myCounts) {
+      const e = m.get(c.location) ?? { location: c.location, skus: new Set<string>(), last: 0 };
+      e.skus.add(c.sku);
+      e.last = Math.max(e.last, c.updatedAt?.toMillis() ?? Date.now());
+      m.set(c.location, e);
+    }
+    return [...m.values()].sort((a, b) => b.last - a.last);
+  }, [myCounts]);
   const pendingHere = useMemo(() => openUnknown.filter((u) => u.location === location).length, [openUnknown, location]);
 
-  const sendUnknown = (barcode: string, description: string, quantity: number) => {
-    if (!location) return;
+  const sendUnknown = (barcode: string, description: string, quantity: number, photo: string) => {
+    if (!location || shelfBlocked) return;
+    lock.touch();
     const item: Omit<UnknownItem, "createdAt"> = {
-      barcode, description, quantity, location, areaId: me.areaId, uid: me.uid, userName: me.name, status: "open",
+      barcode, photo, description, quantity, location, areaId: me.areaId, uid: me.uid, userName: me.name, status: "open",
     };
     // offline-safe: do not await the server ack
     setDoc(doc(collection(db, "unknownItems")), { ...item, createdAt: serverTimestamp() })
       .catch(() => setMsg("השליחה למנהל נכשלה"));
     setNotFound(null);
+    setPhotoReq(false);
     setMsg("נשלח למנהל");
-    setMode("scanProd");
+    setMode("idle");
   };
 
   /** Admin: tie the unknown code to a מקט of the catalog, then count it straight away. */
@@ -94,7 +151,7 @@ export default function Counting({ me, area, onRelease, canDefine }: Props) {
     const r = defineBarcode(catalog, code, sku);
     if (!r.ok) return r.error;
     // offline-safe: the catalog is updated locally now, the write syncs when online
-    setDoc(doc(db, "barcodeAliases", code), { sku: r.product.sku, createdAt: serverTimestamp() })
+    setDoc(aliasRef(code), aliasData(code, r.product.sku))
       .catch(() => setMsg("שמירת השיוך נכשלה"));
     setCatalog(r.catalog);
     setMsg(`הברקוד שויך למקט ${r.product.sku}`);
@@ -113,27 +170,51 @@ export default function Counting({ me, area, onRelease, canDefine }: Props) {
     [counts, product, location, barcode],
   );
 
-  const onLocation = (v: string) => {
+  /** viaQr: the shelf's QR was scanned (proof of being there); otherwise the location was typed or picked. */
+  const onLocation = (raw: string, viaQr = false) => {
+    const v = normLocation(raw);
     setMode("idle");
-    if (!locationInArea(v, area)) setPendingLoc(v); else setLocation(v);
+    setLocked(null);
+    let again = false;
+    if (lockFinished) {
+      // until the worker's own counts are loaded we cannot tell a finished location: a typed one waits
+      if (!viaQr && !myCountsReady) { setMsg("רגע, טוען…"); return; }
+      const access = locationAccess(v, finished, viaQr);
+      if (access === "locked") { setLocked(v); return; }
+      again = access === "revisit";
+    }
+    if (!locationInArea(v, area)) setPendingLoc({ loc: v, again }); else setLocation(v, again);
   };
+  const leaveLocation = () => { lock.release(); setLocation(null); setNotFound(null); setLocked(null); };
 
-  const pick = (p: Product, code = p.barcode) => { setProduct(p); setBarcode(code); setNotFound(null); setSuspect(null); setMode("qty"); };
+  const pick = (p: Product, code = p.barcode) => { setProduct(p); setBarcode(code); setNotFound(null); setMode("qty"); };
 
-  const onBarcode = (code: string) => {
+  /** Count the code if this catalog knows it; false when it does not. */
+  const tryPick = (cat: Catalog | null, code: string): boolean => {
+    if (!cat) return false;
     // the same code in another spelling (UPC-A as 13 digits, a "]C1" prefix, zeros lost in Excel) counts under the
     // catalog's own spelling
-    const hit = catalog ? findCatalogCode(catalog, code) : null;
-    const byCode = hit ? catalog?.byBarcode.get(hit) : undefined;
-    if (hit && byCode) return pick(byCode, hit);
+    const hit = findCatalogCode(cat, code);
+    const byCode = hit ? cat.byBarcode.get(hit) : undefined;
+    if (hit && byCode) { pick(byCode, hit); return true; }
     // not a barcode but a מקט: find the product, count under its primary barcode
-    const bySku = catalog?.bySku.get(code);
-    if (bySku) return pick(bySku);
+    const bySku = cat.bySku.get(code);
+    if (bySku) { pick(bySku); return true; }
+    return false;
+  };
+
+  const onBarcode = (code: string) => {
+    if (tryPick(catalog, code)) return;
+    // close the previous unknown barcode now, not after the lookup: what is filled in it meanwhile would be lost
+    setNotFound(null);
     setMode("idle");
-    // close to a catalog code: ask for a rescan first (never replace the scan with the catalog code)
-    const near = catalog ? nearCatalogCodes(catalog, code) : [];
-    if (near.length) { setSuspect({ code, near }); return; }
-    setNotFound(code);
+    // the owner may have added this מקט by hand (or linked this barcode) since the catalog was loaded: re-read the
+    // additions made since then (the Excel chunks stay cached) before calling the code unknown
+    refreshCatalog()
+      .then((fresh) => { setCatalog(fresh); return tryPick(fresh, code); })
+      .catch(() => false)
+      // unknown code: a worker sends it to the admin, the admin links it to a מקט himself (no guessing from similar codes)
+      .then((found) => { if (!found) setNotFound(code); });
   };
 
   const results = useMemo(() => {
@@ -149,7 +230,14 @@ export default function Counting({ me, area, onRelease, canDefine }: Props) {
   }, [catalog, text]);
 
   const save = async (q: CountQuantity) => {
-    if (!product || !location) return;
+    if (!product || !location || shelfBlocked) return;
+    lock.touch();
+    // one row per product on a shelf: whoever counts it last sets the quantity, nothing is added up
+    if (recount && revisit) {
+      const id = countId(location, product.sku, barcode);
+      setRevisit({ ...revisit, added: [...visited.filter((a) => a.id !== id),
+        { id, label: `${product.description || product.sku} · ${product.sku}`, quantity: q.quantity }] });
+    }
     const data = buildCountData({
       sku: product.sku, barcode, description: product.description, location,
       areaId: me.areaId, uid: me.uid, userName: me.name,
@@ -159,9 +247,15 @@ export default function Counting({ me, area, onRelease, canDefine }: Props) {
       .catch(() => setMsg("השמירה נכשלה"));
     if (existing && existing.id !== countId(location, product.sku, barcode)) deleteDoc(doc(db, "counts", existing.id)).catch(() => undefined);
     setMsg("נשמר");
+    if (watchShelves) {
+      // both listeners: right after opening the app one of them may still be loading
+      const mine = [...myCounts, ...counts.filter((c) => c.uid === me.uid)];
+      const check = checkSave(mine, location, product.sku, me.allowedShelves);
+      if (check.hold || check.streak) reportAnomalies(me, location, check).catch(() => setMsg("שליחת ההתראה למנהל נכשלה"));
+    }
     setProduct(null);
     setText("");
-    setMode("scanProd"); // like Android: next scan opens automatically
+    setMode("idle"); // the camera opens by itself only when moving on to the next shelf ("מיקום הבא")
   };
 
   const remove = (c: CountDoc & { id: string }) => {
@@ -174,62 +268,111 @@ export default function Counting({ me, area, onRelease, canDefine }: Props) {
     setMode("qty");
   };
 
-  const header = onRelease && <Button variant="secondary" onClick={onRelease}>שחרר אזור</Button>;
+  const header = <>{onRelease && <Button variant="secondary" onClick={onRelease}>שחרר אזור</Button>}<Link to="/tutorial">הדרכה</Link></>;
 
   if (loadErr) return <Screen title="ספירה"><Notice kind="error">טעינת הקטלוג נכשלה. בדוק חיבור ורענן.</Notice></Screen>;
-  if (!catalog) return <Screen title="ספירה"><p>טוען קטלוג...</p></Screen>;
+  if (!catalog) return <Screen title="ספירה"><Loading>טוען קטלוג…</Loading></Screen>;
   if (catalog.list.length === 0) return <Screen title="ספירה"><Notice kind="warning">הקטלוג ריק. המנהל צריך להעלות קובץ Excel.</Notice></Screen>;
 
   return (
     <Screen title={area ? `אזור: ${area.name}` : "ספירה"} actions={header}>
-      <small className="muted">שלום {me.name} · נספרו באזור: {areaTotal}</small>
+      <div className="card w-item"><span>👋 שלום <b>{me.name}</b></span><span className="badge approved">ספרת {mySkus} מקטים</span></div>
 
+      {locked && (
+        <Notice kind="warning">
+          <b dir="ltr">{locked}</b> — {LOCKED_LOCATION_MSG}
+          <div className="w-row" style={{ marginTop: 8 }}>
+            <Button onClick={() => { setLocked(null); setMode("scanLoc"); }}>סרוק QR של המיקום</Button>
+            <Button variant="secondary" onClick={() => setLocked(null)}>ביטול</Button>
+          </div>
+        </Notice>
+      )}
       {pendingLoc && (
         <Notice kind="warning">
-          המיקום {pendingLoc} מחוץ לאזור שלך. להמשיך בכל זאת?
+          המיקום {pendingLoc.loc} מחוץ לאזור שלך. להמשיך בכל זאת?
           <div className="w-row" style={{ marginTop: 8 }}>
-            <Button onClick={() => { setLocation(pendingLoc); setPendingLoc(null); }}>המשך</Button>
+            <Button onClick={() => { setLocation(pendingLoc.loc, pendingLoc.again); setPendingLoc(null); }}>המשך</Button>
             <Button variant="secondary" onClick={() => setPendingLoc(null)}>ביטול</Button>
           </div>
         </Notice>
       )}
-      {suspect && (
-        <Notice kind="warning">
-          הברקוד שנקרא אינו בקטלוג:
-          <div className="w-code" dir="ltr">{suspect.code}</div>
-          הוא שונה בספרה אחת או שתיים מ:
-          {suspect.near.map((n) => (
-            <div key={n.code}><b dir="ltr">{n.code}</b> · {n.product.description || n.product.sku}</div>
-          ))}
-          ייתכן שהסריקה שגויה. השוו לספרות המודפסות על המוצר.
+      {location && lock.state.kind === "taken" && (
+        <Notice kind="error">
+          🔒 המדף <b dir="ltr">{location}</b> נעול: {lock.state.by} סופר בו עכשיו. הוא ייפתח כשהספירה בו תסתיים.
           <div className="w-row" style={{ marginTop: 8 }}>
-            <Button onClick={() => { setSuspect(null); setMode("scanProd"); }}>סרוק שוב</Button>
-            <Button variant="secondary" onClick={() => { const c = suspect.code; setSuspect(null); setNotFound(c); }}>הקוד נכון</Button>
+            <Button onClick={leaveLocation}>מדף אחר</Button>
+            {canDefine && <Button variant="danger" onClick={() => {
+              if (confirm("לשחרר את הנעילה ולעבור לספור במדף הזה?")) lock.free().catch(() => setMsg("שחרור הנעילה נכשל"));
+            }}>שחרר נעילה</Button>}
           </div>
         </Notice>
       )}
-      {notFound && (location
+      {location && lock.state.kind === "released" && (
+        <Notice kind="warning">
+          המנהל שחרר את המדף <b dir="ltr">{location}</b>.
+          <div className="w-row" style={{ marginTop: 8 }}>
+            <Button onClick={lock.retry}>המשך לספור כאן</Button>
+            <Button variant="secondary" onClick={leaveLocation}>מדף אחר</Button>
+          </div>
+        </Notice>
+      )}
+      {location && lock.state.kind === "checking" && <Loading>בודק שהמדף פנוי…</Loading>}
+      {location && lock.state.kind === "offline" && <Notice kind="warning">אין חיבור: אי אפשר לבדוק אם מישהו אחר סופר במדף הזה.</Notice>}
+      {notFound && !shelfBlocked && (location
         ? canDefine
           ? <DefineForm barcode={notFound} catalog={catalog} onDefine={defineAndCount} onCancel={() => setNotFound(null)}
             onRescan={() => { setNotFound(null); setMode("scanProd"); }} />
-          : <UnknownForm barcode={notFound} onSend={sendUnknown} onCancel={() => setNotFound(null)} />
+          : <PhotoRequestForm key={notFound} barcode={notFound} onSend={(desc, qty, photo) => sendUnknown(notFound, desc, qty, photo)} onCancel={() => setNotFound(null)} />
         : <Notice kind="error">⚠️ ברקוד לא נמצא בקטלוג: {notFound}</Notice>)}
 
-      {mode === "qty" && product && location ? (
-        <QuantityForm product={product} location={location} barcode={barcode} info={catalog.info.get(barcode)} existing={existing}
+      {location && shelfBlocked ? null : mode === "qty" && product && location ? (
+        <QuantityForm product={product} location={location} barcode={barcode} info={catalog.info.get(barcode)}
+          existing={recount ? undefined : existing} recount={recount}
           onSave={save} onCancel={() => { setProduct(null); setMode("idle"); }}
           onRescan={() => { setProduct(null); setMode("scanProd"); }} />
       ) : !location ? (
         <>
-          <Button block onClick={() => { setNotFound(null); setMode("scanLoc"); }}>סרוק מיקום</Button>
+          <Button block onClick={() => { setNotFound(null); setLocked(null); setMode("scanLoc"); }}>סרוק מיקום</Button>
           <ManualEntry label="או הקלד מיקום" onSubmit={onLocation} />
+          <h3 style={{ margin: "6px 0 0" }}>המיקומים שלי ({myLocations.length})</h3>
+          {myLocations.length === 0
+            ? <div className="empty">עוד לא ספרתם באף מיקום.<br />סרקו מיקום כדי להתחיל.</div>
+            : lockFinished ? (
+              // finished = locked: only a "done" mark, no item details and no way back in from here
+              <ul className="w-list">
+                {myLocations.map((l) => (
+                  <li key={l.location} className="card w-item">
+                    <b className="w-loc-name">{l.location}</b><span className="badge approved">✓ נספר</span>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <ul className="w-list">
+                {myLocations.map((l) => (
+                  <li key={l.location}>
+                    <button type="button" className="linkrow w-item" onClick={() => onLocation(l.location)}>
+                      <span><b className="w-loc-name">{l.location}</b><br /><small className="muted">{l.skus.size === 1 ? "מקט אחד" : `${l.skus.size} מקטים`} · {new Date(l.last).toLocaleString("he-IL", { day: "numeric", month: "numeric", hour: "2-digit", minute: "2-digit" })}</small></span>
+                      <span aria-hidden="true">›</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
         </>
       ) : (
         <>
-          <div className="card w-item"><div><small className="muted">מיקום פעיל</small><div className="w-big">{location}</div></div>
-            <Button variant="secondary" onClick={() => { setLocation(null); setNotFound(null); }}>סיים מיקום</Button></div>
-          <Button block onClick={() => { setNotFound(null); setSuspect(null); setMode("scanProd"); }}>סרוק מוצר</Button>
+          <div className="card w-location"><small className="muted">מיקום פעיל</small><div className="w-big">{location}</div>
+            <div className="w-row" style={{ width: "100%" }}>
+              <Button variant="secondary" onClick={leaveLocation}>סיים מיקום</Button>
+              <Button onClick={() => { leaveLocation(); setMode("scanLoc"); }}>מיקום הבא ›</Button>
+            </div>
+            {lockFinished && !recount && <small className="muted">אחרי סיום המיקום ננעל: אפשר לספור בו שוב רק אחרי סריקת ה-QR שלו</small>}
+          </div>
+          <Button block onClick={() => { setNotFound(null); setMode("scanProd"); }}>סרוק מוצר</Button>
           <ManualEntry label="או הקלד ברקוד" onSubmit={onBarcode} />
+          {photoReq
+            ? <PhotoRequestForm onSend={(desc, qty, photo) => sendUnknown("", desc, qty, photo)} onCancel={() => setPhotoReq(false)} />
+            : <Button block variant="secondary" onClick={() => { setNotFound(null); setPhotoReq(true); }}>📷 לא מוצא ברקוד — שלח תמונה למנהל</Button>}
           <label>חיפוש לפי מקט / תיאור
             <input value={text} onChange={(e) => setText(e.target.value)} />
           </label>
@@ -239,7 +382,18 @@ export default function Counting({ me, area, onRelease, canDefine }: Props) {
             ))}
           </ul>
           {pendingHere > 0 && <Notice kind="warning">ממתינים למנהל ({pendingHere})</Notice>}
+          {recount && revisit ? (<>
+            <Notice kind="info">חזרת למיקום שכבר נספר: ספירה חדשה של מוצר תחליף את הקודמת. הספירה הקודמת לא מוצגת.</Notice>
+            <h3 style={{ margin: 0 }}>נספרו בביקור הזה ({visited.length})</h3>
+            {visited.length === 0 && <div className="empty">סרקו מוצר כדי לספור שוב.</div>}
+            <ul className="w-list">
+              {visited.map((a, i) => (
+                <li key={i} className="card w-item"><div><b>{a.label}</b><br /><small>{a.quantity} יח'</small></div></li>
+              ))}
+            </ul>
+          </>) : (<>
           <h3 style={{ margin: 0 }}>נספרו במיקום ({counts.length})</h3>
+          {counts.length === 0 && <div className="empty">עוד לא נספרו מוצרים במיקום הזה.<br />סרקו מוצר כדי להתחיל.</div>}
           <ul className="w-list">
             {counts.map((c) => (
               <li key={c.id} className="card w-item">
@@ -253,11 +407,12 @@ export default function Counting({ me, area, onRelease, canDefine }: Props) {
               </li>
             ))}
           </ul>
+          </>)}
         </>
       )}
 
-      {mode === "scanLoc" && <Scanner title="סרוק QR של המדף" mode="location" onResult={onLocation} onClose={() => setMode("idle")} />}
-      {mode === "scanProd" && <Scanner title={`מיקום: ${location}`} mode="product" currentLocation={location} onResult={onBarcode} onClose={() => setMode("idle")} />}
+      {mode === "scanLoc" && <Scanner title="סרוק QR של המדף" mode="location" onResult={(v, typed) => onLocation(v, !typed)} onClose={() => setMode("idle")} />}
+      {mode === "scanProd" && !shelfBlocked && <Scanner title={`מיקום: ${location}`} mode="product" currentLocation={location} onResult={onBarcode} onClose={() => setMode("idle")} />}
       {msg && <Toast>{msg}</Toast>}
     </Screen>
   );
@@ -273,17 +428,39 @@ function ManualEntry({ label, onSubmit }: { label: string; onSubmit: (v: string)
   );
 }
 
-function UnknownForm({ barcode, onSend, onCancel }: {
-  barcode: string; onSend: (barcode: string, description: string, quantity: number) => void; onCancel: () => void;
+/**
+ * Send the admin a product the catalog does not know, always with a photo of it (+ optional note and quantity):
+ * either its `barcode` is not in the catalog, or the worker found no barcode on it at all.
+ */
+function PhotoRequestForm({ barcode, onSend, onCancel }: {
+  barcode?: string;
+  onSend: (description: string, quantity: number, photo: string) => void; onCancel: () => void;
 }) {
+  const [photo, setPhoto] = useState("");
   const [desc, setDesc] = useState("");
   const [qty, setQty] = useState("1");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
   const n = Number(qty);
-  const valid = Number.isFinite(n) && n > 0;
+  const valid = Number.isFinite(n) && n > 0 && !!photo && !busy;
+  const onFile = async (f: File | undefined) => {
+    if (!f) return;
+    setBusy(true); setErr("");
+    try { setPhoto(await compressPhoto(f)); } catch { setPhoto(""); setErr("לא הצלחתי לעבד את התמונה, נסה לצלם שוב"); }
+    setBusy(false);
+  };
   return (
     <form className="card" style={{ display: "flex", flexDirection: "column", gap: 10 }}
-      onSubmit={(e) => { e.preventDefault(); if (valid) onSend(barcode, desc.trim(), n); }}>
-      <Notice kind="warning">ברקוד לא נמצא בקטלוג — נשלח למנהל<br /><b dir="ltr">{barcode}</b></Notice>
+      onSubmit={(e) => { e.preventDefault(); if (valid) onSend(desc.trim(), n, photo); }}>
+      <Notice kind="warning">{barcode
+        ? <>ברקוד לא נמצא בקטלוג — צלם את המוצר ושלח למנהל<br /><b dir="ltr">{barcode}</b></>
+        : "לא מצאת ברקוד? צלם את המוצר ושלח למנהל — הוא ישייך אותו למקט"}</Notice>
+      <label>{photo ? "צלם שוב" : "צלם את המוצר"}
+        <input type="file" accept="image/*" capture="environment" onChange={(e) => { void onFile(e.target.files?.[0]); e.target.value = ""; }} />
+      </label>
+      {busy && <small className="muted">מעבד תמונה…</small>}
+      {photo && <img src={photo} alt="תמונת המוצר" style={{ maxWidth: "100%", maxHeight: 240, borderRadius: 8, alignSelf: "center" }} />}
+      {err && <Notice kind="error">{err}</Notice>}
       <label>תיאור (אופציונלי)<input value={desc} onChange={(e) => setDesc(e.target.value)} /></label>
       <label>כמות (יחידות)<input type="number" inputMode="numeric" min={1} value={qty} onChange={(e) => setQty(e.target.value)} /></label>
       <div className="w-row">
