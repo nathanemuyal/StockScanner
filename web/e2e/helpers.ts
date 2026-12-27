@@ -158,6 +158,12 @@ export async function enterBarcode(page: Page, code: string) {
   await page.getByRole("button", { name: "אישור" }).click();
 }
 /** After saving a product the camera must stay closed: the screen is back on the shelf, ready for the next action. */
+/** A small real JPEG as the product photo the worker must take before sending an item to the admin. */
+export async function attachPhoto(page: Page) {
+  await page.locator('input[type="file"][capture]').setInputFiles("tests/fixtures/precision/label_upside_down_7290019629528.jpg");
+  await expect(page.getByAltText("תמונת המוצר")).toBeVisible();
+}
+
 export async function expectNoScanner(page: Page) {
   await expect(page.getByRole("button", { name: "סרוק מוצר" })).toBeVisible();
   await expect(page.getByRole("button", { name: "סגור" })).toHaveCount(0);

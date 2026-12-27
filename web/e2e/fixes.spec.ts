@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import {
-  adminLogin, adminTab, catalogXlsx, countsByLoc, enterBarcode, getDocRest, listDocsRest, newUser, PRODUCTS, readyWorker,
+  adminLogin, adminTab, attachPhoto, catalogXlsx, countsByLoc, enterBarcode, getDocRest, listDocsRest, newUser, PRODUCTS, readyWorker,
   saveUnits, seedBase, setDocRest, setLocation,
 } from "./helpers";
 
@@ -90,6 +90,7 @@ test("a code with a slash (QR link) can be linked, and is known afterwards", asy
   await readyWorker(w.page, "דני", null);
   await setLocation(w.page, "A-1");
   await enterBarcode(w.page, code);
+  await attachPhoto(w.page);
   await w.page.getByRole("button", { name: "שלח למנהל" }).click();
   await adminLogin(a.page); await adminTab(a.page, "לא מוכרים");
   await a.page.getByRole("button", { name: "שייך למוצר קיים" }).click();

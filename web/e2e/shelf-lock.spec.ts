@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import {
-  adminLogin, adminTab, countsByLoc, enterBarcode, getDocRest, listDocsRest, newUser, PRODUCTS, readyWorker, saveUnits, seedBase,
+  adminLogin, adminTab, attachPhoto, countsByLoc, enterBarcode, getDocRest, listDocsRest, newUser, PRODUCTS, readyWorker, saveUnits, seedBase,
   setLocation,
 } from "./helpers";
 
@@ -96,6 +96,7 @@ test("the same unknown barcode sent twice from one shelf counts once, by the las
   for (const n of ["7", "8"]) {
     await enterBarcode(w.page, "999888777666");
     await w.page.getByLabel("כמות (יחידות)").fill(n);
+    await attachPhoto(w.page);
     await w.page.getByRole("button", { name: "שלח למנהל" }).click();
   }
   await adminLogin(a.page);
