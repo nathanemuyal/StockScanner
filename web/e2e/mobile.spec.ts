@@ -1,6 +1,6 @@
 import { expect, test, type Browser, type Page } from "@playwright/test";
 import {
-  adminLogin, adminTab, approveWorker, closeScanner, countsByLoc, enterBarcode, readyWorker, saveUnits, seedBase,
+  ADMIN, adminLogin, approveWorker, countsByLoc, enterBarcode, expectNoScanner, readyWorker, seedBase,
   setLocation, workerJoin,
 } from "./helpers";
 
@@ -58,7 +58,8 @@ for (const [label, size] of Object.entries(PHONES)) {
       await expectNoHorizontalScroll(w.page, "waiting for approval");
 
       await approveWorker(admin.page, "דני", "מחסן א");
-      await expect(w.page.getByText("אזור: מחסן א")).toBeVisible();
+      // approved: the counting screen opens (its title is "ספירה"; workers count without an area title since 2026-12-16)
+      await expect(w.page.getByRole("button", { name: "סרוק מיקום" })).toBeVisible();
       await expectNoHorizontalScroll(w.page, "counting screen");
       await expectTappable(w.page, "counting screen");
 
@@ -73,7 +74,7 @@ for (const [label, size] of Object.entries(PHONES)) {
       await save.scrollIntoViewIfNeeded();
       await save.tap();
       await expect(w.page.getByText("נשמר")).toBeVisible();
-      await closeScanner(w.page);
+      await expectNoScanner(w.page); // the camera stays closed after a save (opens only for the next shelf)
       await expect(w.page.getByText(/1001 · 12 יח'/)).toBeVisible();
       await expectNoHorizontalScroll(w.page, "counting list");
 
@@ -97,7 +98,11 @@ for (const [label, size] of Object.entries(PHONES)) {
       await expect(page.getByText("סך הכל יחידות: 35")).toBeVisible();
       await expectNoHorizontalScroll(page, "mixed form");
       await page.getByRole("button", { name: "שמור והמשך" }).tap();
-      // scanner opens automatically after save: it must fit the phone and have a reachable close button
+      await expect(page.getByText("נשמר")).toBeVisible();
+      await expectNoScanner(page); // no camera after a save
+      await expect(page.getByText(/0003 · 35 יח'/)).toBeVisible();
+      // the product scanner, opened by hand, must fit the phone and have a reachable close button
+      await page.getByRole("button", { name: "סרוק מוצר" }).tap();
       const close = page.getByRole("button", { name: "סגור" });
       await expect(close).toBeVisible();
       const box = await close.boundingBox();
@@ -107,28 +112,54 @@ for (const [label, size] of Object.entries(PHONES)) {
       await expectNoHorizontalScroll(page, "scanner overlay");
       await close.tap();
       await expect(close).toBeHidden();
-      await expect(page.getByText(/0003 · 35 יח'/)).toBeVisible();
       await ctx.close();
     });
   });
 }
 
 test.describe("phone: admin panel", () => {
+  // On a phone the side rail of tabs is hidden: the admin navigates with the bottom bar and its "עוד" sheet.
   test("all admin tabs are reachable and fit a 390px screen", async ({ browser }) => {
     await seedBase({ areas: ["מחסן א", "מחסן ב"] });
     const { ctx, page } = await phone(browser, PHONES["iPhone 13 (390x844)"]);
-    await adminLogin(page);
-    const tabs = await page.getByRole("tab").all();
-    expect(tabs.length).toBeGreaterThanOrEqual(5);
-    for (const t of tabs) {
-      const name = ((await t.innerText()) || "").trim();
-      await t.scrollIntoViewIfNeeded();
-      await t.tap();
-      await expect(t, `tab ${name}`).toHaveAttribute("aria-selected", "true");
-      await expectNoHorizontalScroll(page, `admin tab ${name}`);
+    await page.goto("/admin");
+    await page.getByLabel("אימייל").fill(ADMIN.email);
+    await page.getByLabel("סיסמה").fill(ADMIN.password);
+    await page.getByRole("button", { name: "כניסה" }).tap();
+    const bar = page.getByRole("navigation", { name: "ניווט ראשי" });
+    await expect(bar).toBeVisible();
+    await expect(page.getByRole("tablist")).toBeHidden();
+    await expectTappable(page, "admin bottom bar");
+
+    // main options in the bottom bar
+    const more = bar.getByRole("button", { name: "עוד" });
+    const main = await bar.getByRole("button").filter({ hasNot: page.getByText("עוד", { exact: true }) }).all();
+    expect(main.length).toBeGreaterThanOrEqual(4);
+    for (const b of main) {
+      const name = ((await b.innerText()) || "").trim();
+      await b.tap();
+      await expect(b, `bottom bar ${name}`).toHaveAttribute("aria-current", "page");
+      await expectNoHorizontalScroll(page, `admin ${name}`);
     }
-    // QR / join section on the phone
-    await adminTab(page, "עובדים");
+
+    // the rest under "עוד" (the tutorial item leaves the panel, so it is skipped)
+    await more.tap();
+    const items = page.getByRole("menuitem").filter({ hasNotText: "הדרכה" });
+    const count = await items.count();
+    expect(count).toBeGreaterThanOrEqual(4);
+    await expectNoHorizontalScroll(page, "more sheet");
+    for (let i = 0; i < count; i++) {
+      if (i > 0) await more.tap();
+      const item = page.getByRole("menuitem").filter({ hasNotText: "הדרכה" }).nth(i);
+      const name = ((await item.innerText()) || "").trim();
+      await item.tap();
+      await expect(page.getByRole("menu"), `sheet closes after ${name}`).toBeHidden();
+      await expect(more, `"עוד" marks ${name} as current`).toHaveAttribute("aria-current", "page");
+      await expectNoHorizontalScroll(page, `admin ${name}`);
+    }
+
+    // back to the workers screen from the bottom bar
+    await bar.getByRole("button", { name: "עובדים" }).tap();
     await expectNoHorizontalScroll(page, "workers tab");
     await ctx.close();
   });
