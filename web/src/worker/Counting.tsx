@@ -205,6 +205,8 @@ export default function Counting({ me, area, onRelease, canDefine, lockFinished,
 
   const onBarcode = (code: string) => {
     if (tryPick(catalog, code)) return;
+    // close the previous unknown barcode now, not after the lookup: what is filled in it meanwhile would be lost
+    setNotFound(null);
     setMode("idle");
     // the owner may have added this מקט by hand (or linked this barcode) since the catalog was loaded: re-read the
     // additions made since then (the Excel chunks stay cached) before calling the code unknown
