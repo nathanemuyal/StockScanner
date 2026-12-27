@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import {
-  adminLogin, adminTab, approveRest, approveWorker, expectNoScanner, countsByLoc, enterBarcode, getDocRest, listDocsRest,
+  adminLogin, adminTab, attachPhoto, approveRest, approveWorker, expectNoScanner, countsByLoc, enterBarcode, getDocRest, listDocsRest,
   newUser, readyWorker, saveUnits, seedBase, setDocRest, setLocation, workerJoin,
 } from "./helpers";
 
@@ -165,10 +165,22 @@ test.describe("worker counting", () => {
     await readyWorker(w.page, "יעל");
     await setLocation(w.page, "A-3");
     await enterBarcode(w.page, "999888777666");
-    await expect(w.page.getByText("ברקוד לא נמצא בקטלוג — נשלח למנהל")).toBeVisible();
+    await expect(w.page.getByText("ברקוד לא נמצא בקטלוג — צלם את המוצר ושלח למנהל")).toBeVisible();
     await w.page.getByLabel("תיאור (אופציונלי)").fill("בקבוק מסתורי");
     await w.page.getByLabel("כמות (יחידות)").fill("7");
-    await w.page.getByRole("button", { name: "שלח למנהל" }).click();
+    // no photo, no sending; a photo taken for one barcode is not kept for the next one
+    const send = w.page.getByRole("button", { name: "שלח למנהל", exact: true });
+    await expect(send).toBeDisabled();
+    await attachPhoto(w.page);
+    await expect(send).toBeEnabled();
+    await enterBarcode(w.page, "999888777665");
+    await expect(w.page.getByAltText("תמונת המוצר")).toHaveCount(0);
+    await expect(send).toBeDisabled();
+    await enterBarcode(w.page, "999888777666");
+    await w.page.getByLabel("תיאור (אופציונלי)").fill("בקבוק מסתורי");
+    await w.page.getByLabel("כמות (יחידות)").fill("7");
+    await attachPhoto(w.page);
+    await send.click();
     await expectNoScanner(w.page);
     await expect(w.page.getByText("ממתינים למנהל (1)")).toBeVisible();
 
@@ -177,6 +189,8 @@ test.describe("worker counting", () => {
     const card = admin.page.locator(".card", { hasText: "999888777666" });
     await expect(card).toContainText("בקבוק מסתורי");
     await expect(card).toContainText("כמות: 7");
+    await expect(card).toContainText("מיקום: A-3");
+    await expect(card.getByAltText("תמונת המוצר שנשלחה")).toBeVisible();
     await card.getByRole("button", { name: "שייך למוצר קיים" }).click();
     await admin.page.getByPlaceholder("חיפוש לפי מקט / תיאור").fill("שוקולד");
     await admin.page.getByRole("button", { name: /שוקולד מריר · 0003/ }).click();

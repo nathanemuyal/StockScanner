@@ -121,7 +121,7 @@ export function StepArt({ step }: { step: number }) {
           <text x="100" y="62" textAnchor="middle" fontSize="18">⚠</text>
           <text x="100" y="84" textAnchor="middle" fontSize="9" fill={INK}>לא נמצא בקטלוג</text>
           <rect x="52" y="108" width="96" height="20" rx="6" fill={SOFT} /><text x="100" y="122" textAnchor="middle" fontSize="9" fill={INK}>כמות: 1</text>
-          <Btn y={142} label="שלח למנהל" glow />
+          <Btn y={142} label="📷 צלם ושלח" glow />
           <Btn y={176} label="סרוק שוב" fill="#fff" color={BLUE} />
         </Phone>
       );

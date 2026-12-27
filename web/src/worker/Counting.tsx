@@ -130,12 +130,11 @@ export default function Counting({ me, area, onRelease, canDefine, lockFinished,
   }, [myCounts]);
   const pendingHere = useMemo(() => openUnknown.filter((u) => u.location === location).length, [openUnknown, location]);
 
-  const sendUnknown = (barcode: string, description: string, quantity: number, photo?: string) => {
+  const sendUnknown = (barcode: string, description: string, quantity: number, photo: string) => {
     if (!location || shelfBlocked) return;
     lock.touch();
     const item: Omit<UnknownItem, "createdAt"> = {
-      barcode, description, quantity, location, areaId: me.areaId, uid: me.uid, userName: me.name, status: "open",
-      ...(photo ? { photo } : {}),
+      barcode, photo, description, quantity, location, areaId: me.areaId, uid: me.uid, userName: me.name, status: "open",
     };
     // offline-safe: do not await the server ack
     setDoc(doc(collection(db, "unknownItems")), { ...item, createdAt: serverTimestamp() })
@@ -206,6 +205,8 @@ export default function Counting({ me, area, onRelease, canDefine, lockFinished,
 
   const onBarcode = (code: string) => {
     if (tryPick(catalog, code)) return;
+    // close the previous unknown barcode now, not after the lookup: what is filled in it meanwhile would be lost
+    setNotFound(null);
     setMode("idle");
     // the owner may have added this מקט by hand (or linked this barcode) since the catalog was loaded: re-read the
     // additions made since then (the Excel chunks stay cached) before calling the code unknown
@@ -321,7 +322,7 @@ export default function Counting({ me, area, onRelease, canDefine, lockFinished,
         ? canDefine
           ? <DefineForm barcode={notFound} catalog={catalog} onDefine={defineAndCount} onCancel={() => setNotFound(null)}
             onRescan={() => { setNotFound(null); setMode("scanProd"); }} />
-          : <UnknownForm barcode={notFound} onSend={sendUnknown} onCancel={() => setNotFound(null)} />
+          : <PhotoRequestForm key={notFound} barcode={notFound} onSend={(desc, qty, photo) => sendUnknown(notFound, desc, qty, photo)} onCancel={() => setNotFound(null)} />
         : <Notice kind="error">⚠️ ברקוד לא נמצא בקטלוג: {notFound}</Notice>)}
 
       {location && shelfBlocked ? null : mode === "qty" && product && location ? (
@@ -427,29 +428,12 @@ function ManualEntry({ label, onSubmit }: { label: string; onSubmit: (v: string)
   );
 }
 
-function UnknownForm({ barcode, onSend, onCancel }: {
-  barcode: string; onSend: (barcode: string, description: string, quantity: number) => void; onCancel: () => void;
-}) {
-  const [desc, setDesc] = useState("");
-  const [qty, setQty] = useState("1");
-  const n = Number(qty);
-  const valid = Number.isFinite(n) && n > 0;
-  return (
-    <form className="card" style={{ display: "flex", flexDirection: "column", gap: 10 }}
-      onSubmit={(e) => { e.preventDefault(); if (valid) onSend(barcode, desc.trim(), n); }}>
-      <Notice kind="warning">ברקוד לא נמצא בקטלוג — נשלח למנהל<br /><b dir="ltr">{barcode}</b></Notice>
-      <label>תיאור (אופציונלי)<input value={desc} onChange={(e) => setDesc(e.target.value)} /></label>
-      <label>כמות (יחידות)<input type="number" inputMode="numeric" min={1} value={qty} onChange={(e) => setQty(e.target.value)} /></label>
-      <div className="w-row">
-        <Button type="submit" disabled={!valid}>שלח למנהל</Button>
-        <Button type="button" variant="secondary" onClick={onCancel}>ביטול</Button>
-      </div>
-    </form>
-  );
-}
-
-/** The worker cannot find the barcode on the product: send the admin a photo of it (+ optional note and quantity). */
-function PhotoRequestForm({ onSend, onCancel }: {
+/**
+ * Send the admin a product the catalog does not know, always with a photo of it (+ optional note and quantity):
+ * either its `barcode` is not in the catalog, or the worker found no barcode on it at all.
+ */
+function PhotoRequestForm({ barcode, onSend, onCancel }: {
+  barcode?: string;
   onSend: (description: string, quantity: number, photo: string) => void; onCancel: () => void;
 }) {
   const [photo, setPhoto] = useState("");
@@ -468,7 +452,9 @@ function PhotoRequestForm({ onSend, onCancel }: {
   return (
     <form className="card" style={{ display: "flex", flexDirection: "column", gap: 10 }}
       onSubmit={(e) => { e.preventDefault(); if (valid) onSend(desc.trim(), n, photo); }}>
-      <Notice kind="warning">לא מצאת ברקוד? צלם את המוצר ושלח למנהל — הוא ישייך אותו למקט</Notice>
+      <Notice kind="warning">{barcode
+        ? <>ברקוד לא נמצא בקטלוג — צלם את המוצר ושלח למנהל<br /><b dir="ltr">{barcode}</b></>
+        : "לא מצאת ברקוד? צלם את המוצר ושלח למנהל — הוא ישייך אותו למקט"}</Notice>
       <label>{photo ? "צלם שוב" : "צלם את המוצר"}
         <input type="file" accept="image/*" capture="environment" onChange={(e) => { void onFile(e.target.files?.[0]); e.target.value = ""; }} />
       </label>

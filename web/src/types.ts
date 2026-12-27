@@ -128,7 +128,7 @@ export type UnknownStatus = "open" | "linked" | "added" | "rejected";
 export interface UnknownItem {
   /** empty when the worker found no barcode and sent a photo instead */
   barcode: string;
-  /** JPEG data URL of the product, sent when the barcode was not found */
+  /** JPEG data URL of the product; the app always sends one (items sent by older versions may have none) */
   photo?: string;
   description: string;
   quantity: number;
