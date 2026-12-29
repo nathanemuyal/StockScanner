@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyOverlay, defineBarcode, indexCatalog } from "../src/lib/catalog";
+import { applyOverlay, defineBarcode, indexCatalog, unlinkBarcode } from "../src/lib/catalog";
 import { countId, legacyCountId, unitsQuantity } from "../src/lib/counts";
 import type { Product } from "../src/types";
 
@@ -33,6 +33,25 @@ describe("applyOverlay", () => {
   it("alias pointing to an unknown sku is harmless", () => {
     const c = applyOverlay(base, [["555", "nope"]], []);
     expect(c.byBarcode.has("555")).toBe(false);
+  });
+});
+
+describe("changing an admin link", () => {
+  const base = applyOverlay(indexCatalog([p("0003", "111"), p("2", "222")]), [["999", "2"]], []);
+  it("moves or cancels an admin link", () => {
+    const moved = defineBarcode(base, "999", "0003", true);
+    expect(moved.ok && moved.catalog.byBarcode.get("999")?.sku).toBe("0003");
+    expect(moved.ok && moved.catalog.barcodeRows.filter((r) => r.barcode === "999")).toMatchObject([{ sku: "0003" }]);
+    const off = unlinkBarcode(base, "999");
+    expect([off.byBarcode.has("999"), off.info.has("999"), off.aliases.has("999")]).toEqual([false, false, false]);
+    expect(off.barcodeRows.some((r) => r.barcode === "999")).toBe(false);
+    expect(base.byBarcode.get("999")?.sku).toBe("2"); // not mutated
+    expect(defineBarcode(off, "999", "0003").ok).toBe(true);
+  });
+  it("never touches a barcode of the Excel", () => {
+    expect(unlinkBarcode(base, "111")).toBe(base);
+    expect(defineBarcode(base, "111", "2", true).ok).toBe(false);
+    expect(defineBarcode(base, "999", "0003").ok).toBe(false); // only when asked to change
   });
 });
 
