@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { arrayRemove, arrayUnion, deleteField, doc, onSnapshot, serverTimestamp, updateDoc, writeBatch, type WriteBatch } from "firebase/firestore";
+import { arrayRemove, arrayUnion, deleteField, doc, onSnapshot, serverTimestamp, writeBatch, type WriteBatch } from "firebase/firestore";
 import { auth, db } from "../firebase";
 import Button from "../ui/Button";
 import { Notice } from "../ui/Notice";
@@ -23,14 +23,23 @@ export default function WorkersTab() {
   const isOwner = !!owner && auth.currentUser?.uid === owner;
 
   const makeAdmin = (u: UserDoc) => confirm(
-    `להפוך את ${u.name} למנהל?\n\nהוא ייכנס לניהול ישירות מהטלפון שבו הוא רשום כעובד (7 לחיצות על הכותרת), בלי אימייל וסיסמה. ` +
+    `להפוך את ${u.name} למנהל?\n\nפאנל הניהול ייפתח אצלו לבד, בטלפון שבו הוא רשום כעובד, בלי אימייל וסיסמה. האזור שלו יתפנה. ` +
     `ההרשאה קשורה לדפדפן של הטלפון הזה: מי שמחזיק אותו פתוח מקבל גישת ניהול, ומחיקת נתוני הדפדפן מבטלת אותה.`,
-  ) && run(() => updateDoc(doc(db, "config", "admins"), {
-    uids: arrayUnion(u.uid), [`members.${u.uid}`]: { email: `${u.name} (עובד, ${u.phone})`, addedAt: serverTimestamp() },
-  }));
-  const removeAdmin = (u: UserDoc) => confirm(`להסיר את ${u.name} מהמנהלים? הוא יישאר עובד.`) && run(() => updateDoc(doc(db, "config", "admins"), {
-    uids: arrayRemove(u.uid), [`members.${u.uid}`]: deleteField(),
-  }));
+  ) && run(async () => {
+    const b = writeBatch(db);
+    b.update(doc(db, "config", "admins"), {
+      uids: arrayUnion(u.uid), [`members.${u.uid}`]: { email: `${u.name} (עובד, ${u.phone})`, addedAt: serverTimestamp() },
+    });
+    b.update(doc(db, "users", u.uid), { admin: true, areaId: null });
+    if (u.areaId) b.update(doc(db, "areas", u.areaId), { assignedUid: null });
+    await b.commit();
+  });
+  const removeAdmin = (u: UserDoc) => confirm(`להסיר את ${u.name} מהמנהלים? הוא יחזור למסך העובד.`) && run(async () => {
+    const b = writeBatch(db);
+    dropAdmin(b, u);
+    b.update(doc(db, "users", u.uid), { admin: deleteField() });
+    await b.commit();
+  });
 
   // The admin list is separate from the worker list: blocking or deleting a promoted worker must also take them off
   // config/admins (owner only, by the rules), in the same batch, or they would keep full admin access.
@@ -42,7 +51,7 @@ export default function WorkersTab() {
   const setStatus = (u: UserDoc, status: UserStatus) => run(async () => {
     const b = writeBatch(db);
     if (status === "blocked") dropAdmin(b, u);
-    b.update(doc(db, "users", u.uid), { status });
+    b.update(doc(db, "users", u.uid), { status, ...(status === "blocked" ? { admin: deleteField() } : {}) });
     if (status === "blocked" && u.areaId) { b.update(doc(db, "users", u.uid), { areaId: null }); b.update(doc(db, "areas", u.areaId), { assignedUid: null }); }
     await b.commit();
   });
@@ -80,7 +89,7 @@ export default function WorkersTab() {
           <div className="muted">
             <a href={`tel:${u.phone}`}>{u.phone}</a> · נראה: {fmtTime(u.lastSeen)} · ספירות: {counts.filter((c) => c.uid === u.uid).length}
           </div>
-          {u.hold && <Notice kind="warning">✋ נעצר במדף <b dir="ltr">{u.hold.location}</b> וממתין להחלטה בלשונית "חריגים".</Notice>}
+          {u.hold && <Notice kind="warning">✋ נעצר במדף <b dir="ltr">{u.hold.location}</b> וממתין להחלטה בלשונית "חריגים".{isOwner && !isAdminUid(u) && " אפשר להפוך אותו למנהל רק אחרי ההחלטה."}</Notice>}
           <div className="row">
             {u.status === "pending" && <Button className="sm" onClick={() => setStatus(u, "approved")}>אשר</Button>}
             {u.status === "pending" && <Button className="sm" variant="danger" onClick={() => setStatus(u, "blocked")}>חסום</Button>}
@@ -96,7 +105,7 @@ export default function WorkersTab() {
             {u.status === "blocked" && <Button className="sm" variant="secondary" onClick={() => setStatus(u, "approved")}>בטל חסימה</Button>}
             {isOwner && u.uid !== owner && (isAdminUid(u)
               ? <Button className="sm" variant="secondary" onClick={() => removeAdmin(u)}>הסר ממנהלים</Button>
-              : u.status === "approved" && <Button className="sm" variant="secondary" onClick={() => makeAdmin(u)}>הפוך למנהל</Button>)}
+              : u.status === "approved" && !u.hold && <Button className="sm" variant="secondary" onClick={() => makeAdmin(u)}>הפוך למנהל</Button>)}
             {canRemove(u) && <Button className="sm" variant="danger" onClick={() => remove(u)}>מחק</Button>}
           </div>
           {isOwner && <WorkerCounts user={u} counts={counts} />}

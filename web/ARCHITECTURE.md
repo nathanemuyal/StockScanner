@@ -27,6 +27,10 @@ All UI text is **Hebrew, RTL** (`<html dir="rtl" lang="he">`). Mobile-first, big
 - **Opening the app (`/`) as an admin** goes straight to `/admin`: a signed-in email account always, a promoted
   worker once `config/admins` confirms it.
   Admins have no worker screen: they count from the panel's "ספירה" tab, a promoted worker under their own name.
+- **Changing roles** (owner): promoting writes `config/admins` and `users/{uid}.admin = true` in one batch and frees the
+  worker's area; the flag only makes the open worker app look at `config/admins`, so the panel opens by itself, once the
+  product being filled in is saved. A held worker cannot be promoted before the decision. Demoting removes both, and the
+  open panel goes back to the worker screen. Counts always stay under the same uid.
 - **Owner's product check**: "זיהוי מוצר" in the panel's header (`ProductScan`, owner only) opens the camera and shows
   which product a barcode is. Nothing is counted; an unknown barcode can be linked to an existing catalog מקט
   (`barcodeAliases`), never to a new one, and such a link can be changed or cancelled (barcodes of the Excel cannot).

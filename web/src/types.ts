@@ -64,6 +64,8 @@ export interface UserDoc {
   hold?: { alertId: string; location: string; at?: Timestamp | null } | null;
   /** shelves an admin approved although they have many מקטים: they do not stop the worker again */
   allowedShelves?: string[];
+  /** promoted to admin. Only tells the worker's open app to look at config/admins, which is what gives the access. */
+  admin?: boolean;
 }
 
 /**

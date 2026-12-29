@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Link, Navigate } from "react-router-dom";
+import { Link, Navigate, useLocation, useNavigate } from "react-router-dom";
 import { onAuthStateChanged, type User } from "firebase/auth";
 import { doc, getDoc, onSnapshot, serverTimestamp, updateDoc } from "firebase/firestore";
 import { auth, db } from "../firebase";
@@ -27,18 +27,18 @@ function useOnline() {
 
 /**
  * Admins land in the panel right away and count from its "ספירה" tab. An email account is always an admin's; a worker the owner promoted is looked up
- * in config/admins (denied for everyone else) in the background, so plain workers never wait for it.
+ * in config/admins (denied for everyone else) in the background, so plain workers never wait for it, and again when `flag` (users/{uid}.admin) changes.
  */
-function useIsAdmin(user: User | null | undefined) {
+function useIsAdmin(user: User | null | undefined, flag: boolean) {
   const [adminUid, setAdminUid] = useState<string | null>(null);
   useEffect(() => {
     if (!user?.isAnonymous) return;
     let live = true;
     getDoc(doc(db, "config", "admins"))
-      .then((s) => { if (live && s.data()?.uids?.includes(user.uid)) setAdminUid(user.uid); })
-      .catch(() => undefined); // not an admin: permission denied
+      .then((s) => { if (live) setAdminUid(s.data()?.uids?.includes(user.uid) ? user.uid : null); })
+      .catch(() => { if (live) setAdminUid(null); }); // not an admin: permission denied
     return () => { live = false; };
-  }, [user]);
+  }, [user, flag]);
   return !!user && (!user.isAnonymous || adminUid === user.uid);
 }
 
@@ -48,7 +48,10 @@ export default function WorkerHome() {
   const [me, setMe] = useState<UserDoc | null | undefined>(undefined);
 
   useEffect(() => onAuthStateChanged(auth, setUser), []);
-  const isAdmin = useIsAdmin(user);
+  const isAdmin = useIsAdmin(user, !!me?.admin);
+  const [busy, setBusy] = useState(false); // in the middle of a product: the panel waits until it is saved
+  const nav = useNavigate();
+  const demoted = (useLocation().state as { demoted?: boolean } | null)?.demoted === true;
 
   const uid = user?.uid;
   const status = me?.status;
@@ -75,7 +78,7 @@ export default function WorkerHome() {
     lastHold.current = null;
   }, [me]);
 
-  if (isAdmin) return <Navigate to="/admin" replace />;
+  if (isAdmin && !busy) return <Navigate to="/admin" replace />;
 
   const banner = !online && <div className="w-offline">אין חיבור - עובד במצב לא מקוון</div>;
   const wrap = (body: React.ReactNode) => <Screen title="ספירת מלאי">{banner}<InstallPrompt />{body}</Screen>;
@@ -101,6 +104,14 @@ export default function WorkerHome() {
   return (
     <>
       {banner}
+      {isAdmin && <div className="w-answer"><Notice kind="info">הפכת למנהל. פאנל הניהול ייפתח אחרי שתשמור את המוצר.</Notice></div>}
+      {demoted && !isAdmin && (
+        <div className="w-answer">
+          <Notice kind="info">אתה עכשיו עובד. אפשר להמשיך לספור.
+            <div style={{ marginTop: 8 }}><Button variant="secondary" onClick={() => nav("/", { replace: true })}>הבנתי</Button></div>
+          </Notice>
+        </div>
+      )}
       {answer && (
         <div className="w-answer">
           <Notice kind={answer.kept ? "success" : "warning"}>
@@ -112,7 +123,7 @@ export default function WorkerHome() {
         </div>
       )}
       <PendingWrites uid={me.uid} />
-      <Counting me={me} area={null} lockFinished watchShelves />
+      <Counting me={me} area={null} lockFinished watchShelves onBusy={setBusy} />
     </>
   );
 }

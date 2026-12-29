@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { collection, deleteDoc, doc, onSnapshot, query, serverTimestamp, setDoc, where } from "firebase/firestore";
 import { db } from "../firebase";
 import type { Area, CountDoc, Product, UnknownItem, UserDoc } from "../types";
@@ -25,6 +25,8 @@ interface Props {
   me: UserDoc; area: Area | null; onRelease?: () => void;
   /** admin: an unknown barcode can be tied to a מקט right here instead of going to the "לא מוכרים" queue */
   canDefine?: boolean;
+  /** told when a product is being filled in, so that the screen is not replaced meanwhile */
+  onBusy?: (busy: boolean) => void;
   /**
    * worker: a location they finished is locked — no list of what they counted there, no going back by typing or
    * tapping; only scanning its QR again lets them in, to count again (earlier counts stay hidden, the last count wins).
@@ -38,7 +40,7 @@ interface Props {
 /** Back at a finished location through its QR: what was counted on this visit (the earlier figures are not shown). */
 interface Revisit { location: string; added: { id: string; label: string; quantity: number }[] }
 
-export default function Counting({ me, area, onRelease, canDefine, lockFinished, watchShelves }: Props) {
+export default function Counting({ me, area, onRelease, canDefine, lockFinished, watchShelves, onBusy }: Props) {
   const [catalog, setCatalog] = useState<Catalog | null>(null);
   const [loadErr, setLoadErr] = useState(false);
   // Remember the active location on this phone, so closing the app mid-shelf doesn't lose it.
@@ -144,6 +146,17 @@ export default function Counting({ me, area, onRelease, canDefine, lockFinished,
     setMsg("נשלח למנהל");
     setMode("idle");
   };
+
+  const filling = mode === "qty" || notFound !== null || photoReq;
+  useEffect(() => { onBusy?.(filling); }, [filling, onBusy]);
+
+  // the area was changed while counting: the active shelf stays, under the new area
+  const keptUnder = useRef(locKey);
+  useEffect(() => {
+    if (keptUnder.current === locKey) return;
+    try { localStorage.removeItem(keptUnder.current); if (location) localStorage.setItem(locKey, location); } catch { /* storage unavailable */ }
+    keptUnder.current = locKey;
+  }, [locKey, location]);
 
   const loaded = catalog !== null;
   useEffect(() => (loaded ? watchAliases(setCatalog) : undefined), [loaded]);
