@@ -18,6 +18,7 @@ import UnknownTab, { UnknownBadge } from "./UnknownTab";
 import AdminsTab from "./AdminsTab";
 import AlertsTab from "./AlertsTab";
 import AlertPopup, { AlertBadge } from "./AlertPopup";
+import ProductScan from "./ProductScan";
 import "./admin.css";
 
 /** [key, icon, label, component]. MAIN ones sit on the phone's bottom bar, the rest under "more". */
@@ -108,9 +109,9 @@ export default function AdminApp() {
   const Active = (tabs.find((t) => t[0] === tab) ?? tabs[0])[3];
   return (
     <div className="admin">
-      <Screen title="ניהול ספירה" actions={auth.currentUser?.isAnonymous
+      <Screen title="ניהול ספירה" actions={<>{isOwner && <ProductScan />}{auth.currentUser?.isAnonymous
         ? <Button variant="secondary" onClick={() => nav("/", { state: { work: true } })}>לעבודה</Button> /* signing out would drop the worker's identity */
-        : <Button variant="secondary" onClick={() => signOut(auth)}>התנתק</Button>} />
+        : <Button variant="secondary" onClick={() => signOut(auth)}>התנתק</Button>}</>} />
 
       {/* desktop: slim icon rail on the side that expands on hover or with the ☰ button */}
       <nav className={`rail noprint${pinned ? " open" : ""}`} aria-label="תפריט ניהול">

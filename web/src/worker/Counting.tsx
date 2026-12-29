@@ -3,7 +3,7 @@ import { collection, deleteDoc, doc, onSnapshot, query, serverTimestamp, setDoc,
 import { db } from "../firebase";
 import type { Area, CountDoc, Product, UnknownItem, UserDoc } from "../types";
 import { aliasData, aliasRef, defineBarcode, loadCatalog, refreshCatalog, type Catalog } from "../lib/catalog";
-import { findCatalogCode } from "../lib/codeMatch";
+import { findProduct } from "../lib/codeMatch";
 import { locationInArea } from "../lib/areas";
 import { compressPhoto } from "../lib/photo";
 import { Link } from "react-router-dom";
@@ -191,16 +191,11 @@ export default function Counting({ me, area, onRelease, canDefine, lockFinished,
 
   /** Count the code if this catalog knows it; false when it does not. */
   const tryPick = (cat: Catalog | null, code: string): boolean => {
-    if (!cat) return false;
     // the same code in another spelling (UPC-A as 13 digits, a "]C1" prefix, zeros lost in Excel) counts under the
-    // catalog's own spelling
-    const hit = findCatalogCode(cat, code);
-    const byCode = hit ? cat.byBarcode.get(hit) : undefined;
-    if (hit && byCode) { pick(byCode, hit); return true; }
-    // not a barcode but a מקט: find the product, count under its primary barcode
-    const bySku = cat.bySku.get(code);
-    if (bySku) { pick(bySku); return true; }
-    return false;
+    // catalog's own spelling; a מקט counts under its primary barcode
+    const hit = cat && findProduct(cat, code);
+    if (hit) pick(hit.product, hit.barcode);
+    return !!hit;
   };
 
   const onBarcode = (code: string) => {

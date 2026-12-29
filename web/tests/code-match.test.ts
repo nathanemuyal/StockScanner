@@ -1,6 +1,6 @@
 /** Matching a scan to the catalog: the same code in another spelling matches, a close code never does. */
 import { describe, expect, it } from "vitest";
-import { codeKeys, findCatalogCode, stripPrefix } from "../src/lib/codeMatch";
+import { codeKeys, findCatalogCode, findProduct, stripPrefix } from "../src/lib/codeMatch";
 import { indexCatalog } from "../src/lib/catalog";
 import type { Product } from "../src/types";
 
@@ -19,6 +19,12 @@ describe("catalog match", () => {
     expect(findCatalogCode(cat, "036000291469")).toBe("36000291469"); // leading zero lost in Excel
     expect(findCatalogCode(cat, "012345000065")).toBe("01234565"); // UPC-E expanded vs printed
     expect(findCatalogCode(cat, "I7296015072054")).toBe("I7296015072054");
+  });
+
+  it("finds the product by barcode or by מקט", () => {
+    expect(findProduct(cat, "0036000291452")).toMatchObject({ product: { sku: "1" }, barcode: "036000291452" });
+    expect(findProduct(cat, "5")).toMatchObject({ product: { sku: "5" }, barcode: "7290001491096" });
+    expect(findProduct(cat, "729001491096")).toBeNull();
   });
 
   it("never matches a different code, even a close one", () => {
