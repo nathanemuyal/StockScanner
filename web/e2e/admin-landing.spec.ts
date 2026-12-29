@@ -41,6 +41,11 @@ test("a promoted worker lands in the panel, counts there under their own name; a
   await saveUnits(page, "3");
   await expect.poll(countsByLoc).toMatchObject([{ uid, userName: "דני", sku: "1001", quantity: 3 }]);
   await page.setViewportSize({ width: 375, height: 700 });
-  await page.screenshot({ path: "test-results/admin-count.png" });
+
+  // opened without a connection: still the panel (from what this phone last saw), not a login form
+  await page.route(/:8080\//, (r) => r.abort());
+  await page.goto("/");
+  await expect(page.getByRole("button", { name: "עובדים" })).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByLabel("סיסמה")).toHaveCount(0);
   await ctx.close();
 });

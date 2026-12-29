@@ -40,6 +40,12 @@ const TABS = [
 const OWNER_ONLY: readonly string[] = ["catalog", "export", "admins"];
 const MAIN = ["workers", "progress", "alerts", "count", "unknown"] as const;
 
+/** Without a connection: was this uid an admin when this device last saw the list? (the rules still guard every write) */
+const wasAdmin = async (uid: string) => {
+  const snap = await getDocFromCache(doc(db, "config", "admins")).catch(() => null);
+  return !!snap?.data()?.uids?.includes(uid);
+};
+
 type Gate = "loading" | "out" | "admin";
 
 export default function AdminApp() {
@@ -73,7 +79,9 @@ export default function AdminApp() {
         const snap = await getDocFromServer(doc(db, "config", "admins"));
         const uids: string[] = snap.exists() ? snap.data().uids ?? [] : [];
         if (uids.includes(u.uid)) { setMsg(""); return setGate("admin"); }
-      } catch { /* not an admin: permission denied */ }
+      } catch (e) { // not an admin: permission denied
+        if ((e as { code?: string }).code === "unavailable" && await wasAdmin(u.uid)) { setMsg(""); return setGate("admin"); }
+      }
       return setGate("out");
     }
     // Right after sign-in Firestore may still hold the previous (anonymous) token,
@@ -93,8 +101,7 @@ export default function AdminApp() {
       }
     }
     if (reason === "unavailable") { // no connection is not a refusal: keep the login, open from what this device last saw
-      const snap = await getDocFromCache(doc(db, "config", "admins")).catch(() => null);
-      if (snap?.data()?.uids?.includes(u.uid)) { setMsg(""); return setGate("admin"); }
+      if (await wasAdmin(u.uid)) { setMsg(""); return setGate("admin"); }
       setMsg("אין חיבור לאינטרנט. בדוק את החיבור ורענן.");
       return setGate("out");
     }
