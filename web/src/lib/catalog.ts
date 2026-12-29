@@ -1,4 +1,4 @@
-import { collection, deleteDoc, doc, getDocs, getDoc, setDoc, getDocFromCache, getDocsFromCache, query, where, writeBatch, serverTimestamp, type Query, type QueryDocumentSnapshot, type Timestamp } from "firebase/firestore";
+import { collection, deleteDoc, doc, getDocs, getDoc, setDoc, getDocFromCache, getDocsFromCache, onSnapshot, query, where, writeBatch, serverTimestamp, type Query, type QueryDocumentSnapshot, type Timestamp } from "firebase/firestore";
 import { db } from "../firebase";
 import type { ExtraProductDoc } from "../types";
 import type { BarcodeInfo, CatalogChunk, Product, SettingsConfig } from "../types";
@@ -17,6 +17,8 @@ export interface Catalog {
   info: Map<string, BarcodeInfo>;
   /** Android barcodes table in id order: sheet rows, then primary codes, then admin aliases */
   barcodeRows: BarcodeRow[];
+  /** barcode -> מקט of the admin links in effect: the only barcodes whose link can be changed or cancelled in the app */
+  aliases: Map<string, string>;
 }
 
 export function indexCatalog(list: Product[], version = 0): Catalog {
@@ -40,7 +42,7 @@ export function indexCatalog(list: Product[], version = 0): Catalog {
   };
   for (const r of sheet) add(r);
   for (const p of list) if (p.barcode) add({ barcode: p.barcode, sku: p.sku, role: "בודד", content: 0 });
-  return { version, list, byBarcode, bySku, info, barcodeRows: rows };
+  return { version, list, byBarcode, bySku, info, barcodeRows: rows, aliases: new Map() };
 }
 
 /**
@@ -108,6 +110,7 @@ async function deleteChunks(q: Query): Promise<void> {
  */
 export const aliasId = (barcode: string) => (barcode.includes("/") ? encodeURIComponent(barcode) : barcode);
 export const aliasRef = (barcode: string) => doc(db, "barcodeAliases", aliasId(barcode));
+/** Written with an empty sku, the doc is a cancelled link: it stays, so that open devices learn of it like of a new one. */
 export const aliasData = (barcode: string, sku: string) => ({ barcode, sku, createdAt: serverTimestamp() });
 
 /** Admin-managed additions on top of the chunked catalog (not versioned). aliases = [barcode, sku] in creation order. */
@@ -119,6 +122,7 @@ export function applyOverlay(base: Catalog, aliases: [string, string][], extras:
   const byBarcode = new Map(base.byBarcode);
   const info = new Map(base.info);
   const barcodeRows = [...base.barcodeRows];
+  const linked = new Map(base.aliases);
   const add = (barcode: string, sku: string) => {
     if (!barcode || info.has(barcode)) return;
     info.set(barcode, { barcode, role: "בודד", content: 0 });
@@ -131,8 +135,19 @@ export function applyOverlay(base: Catalog, aliases: [string, string][], extras:
     add(e.barcode, e.sku);
     for (const b of e.barcodes ?? []) add(b.barcode, e.sku);
   }
-  for (const [barcode, sku] of aliases) add(barcode, sku);
-  return { version: base.version, list, byBarcode, bySku, info, barcodeRows };
+  for (const [barcode, sku] of aliases) {
+    if (barcode && !info.has(barcode)) linked.set(barcode, sku);
+    add(barcode, sku);
+  }
+  return { version: base.version, list, byBarcode, bySku, info, barcodeRows, aliases: linked };
+}
+
+/** The catalog without an admin link. A barcode that comes from the Excel (or a manual מקט) is left as it is. */
+export function unlinkBarcode(cat: Catalog, barcode: string): Catalog {
+  if (!cat.aliases.has(barcode)) return cat;
+  const without = <V,>(m: Map<string, V>) => { const c = new Map(m); c.delete(barcode); return c; };
+  return { ...cat, byBarcode: without(cat.byBarcode), info: without(cat.info), aliases: without(cat.aliases),
+    barcodeRows: cat.barcodeRows.filter((r) => r.barcode !== barcode) };
 }
 
 /** Admin additions read so far, by doc id: a refresh asks the server only for newer ones instead of re-reading them all. */
@@ -140,13 +155,15 @@ const overlayDocs: Record<"barcodeAliases" | "extraProducts", Map<string, QueryD
   barcodeAliases: new Map(), extraProducts: new Map(),
 };
 
+/** Server time of the newest addition read so far. */
+const newest = (docs: Map<string, QueryDocumentSnapshot>) => [...docs.values()]
+  .map((d) => d.data().createdAt as Timestamp | null | undefined)
+  .reduce<Timestamp | null>((m, t) => (typeof t?.toMillis === "function" && (!m || t.toMillis() > m.toMillis()) ? t : m), null);
+
 async function readOverlay(name: keyof typeof overlayDocs, onlyNew: boolean): Promise<QueryDocumentSnapshot[]> {
   const known = overlayDocs[name];
   const ref = collection(db, name);
-  const last = onlyNew
-    ? [...known.values()].map((d) => d.data().createdAt as Timestamp | null | undefined)
-      .reduce<Timestamp | null>((m, t) => (typeof t?.toMillis === "function" && (!m || t.toMillis() > m.toMillis()) ? t : m), null)
-    : null;
+  const last = onlyNew ? newest(known) : null;
   const q = last ? query(ref, where("createdAt", ">", last)) : ref;
   const docs = await getDocs(q).catch(() => getDocsFromCache(q)).then((s) => s.docs, () => []);
   if (!last) known.clear();
@@ -155,9 +172,15 @@ async function readOverlay(name: keyof typeof overlayDocs, onlyNew: boolean): Pr
 }
 
 async function loadOverlay(onlyNew = false): Promise<{ aliases: [string, string][]; extras: Product[] }> {
-  const [a, e] = await Promise.all([readOverlay("barcodeAliases", onlyNew), readOverlay("extraProducts", onlyNew)]);
+  await Promise.all([readOverlay("barcodeAliases", onlyNew), readOverlay("extraProducts", onlyNew)]);
+  return overlay();
+}
+
+/** The admin additions read so far. */
+function overlay(): { aliases: [string, string][]; extras: Product[] } {
+  const a = [...overlayDocs.barcodeAliases.values()], e = [...overlayDocs.extraProducts.values()];
   const ts = (d: (typeof a)[number]) => (d.data() as { createdAt?: { toMillis(): number } }).createdAt?.toMillis?.() ?? Infinity;
-  const aliases: [string, string][] = [...a].sort((x, y) => ts(x) - ts(y))
+  const aliases: [string, string][] = a.sort((x, y) => ts(x) - ts(y))
     .flatMap((d) => { const x = d.data() as { sku?: string; barcode?: string }; return x.sku ? [[x.barcode ?? d.id, x.sku] as [string, string]] : []; });
   const extras = e.map((d) => {
     const x = d.data() as Partial<ExtraProductDoc>;
@@ -204,6 +227,24 @@ export async function refreshCatalog(): Promise<Catalog> {
   return applyOverlay(base, aliases, extras);
 }
 
+/**
+ * Links made, changed or cancelled after the catalog was loaded (call it after loadCatalog), so that a phone already
+ * counting does not go on with an old link. Only docs newer than the ones already read are listened to.
+ */
+export function watchAliases(onChange: (c: Catalog) => void): () => void {
+  const known = overlayDocs.barcodeAliases;
+  const ref = collection(db, "barcodeAliases");
+  const last = newest(known);
+  return onSnapshot(last ? query(ref, where("createdAt", ">", last)) : ref, (s) => {
+    // a write of this device not yet confirmed is already in its own catalog
+    const docs = s.docChanges().filter((c) => c.type !== "removed" && !c.doc.metadata.hasPendingWrites).map((c) => c.doc);
+    if (!docs.length || !cache) return;
+    for (const d of docs) known.set(d.id, d);
+    const { aliases, extras } = overlay();
+    onChange(applyOverlay(cache, aliases, extras));
+  }, () => undefined);
+}
+
 async function loadBaseCatalog(force: boolean, retry = true): Promise<Catalog> {
   const settingsRef = doc(db, "config", "settings");
   // server unreachable -> fall back to the persisted local cache
@@ -234,14 +275,15 @@ export type DefineResult =
 /**
  * Admin met a barcode that is not in the catalog while counting: tie it to an existing מקט on the spot
  * (barcodeAliases). New מקטים are never created — only מקטים of the uploaded catalog are allowed.
+ * `relink`: the barcode may already be linked by an admin, and moves to the new מקט; one from the Excel never moves.
  * Returns the catalog as it will look once the alias doc is written.
  */
-export function defineBarcode(cat: Catalog, barcode: string, sku: string): DefineResult {
+export function defineBarcode(cat: Catalog, barcode: string, sku: string, relink = false): DefineResult {
   const s = sku.trim();
   if (!s) return { ok: false, error: "יש להזין מקט" };
   const owner = cat.byBarcode.get(barcode);
-  if (owner) return { ok: false, error: `הברקוד כבר משויך למקט ${owner.sku}` };
+  if (owner && !(relink && cat.aliases.has(barcode))) return { ok: false, error: `הברקוד כבר משויך למקט ${owner.sku}` };
   const product = cat.bySku.get(s);
   if (!product) return { ok: false, error: `המקט ${s} לא קיים בקטלוג` };
-  return { ok: true, product, catalog: applyOverlay(cat, [[barcode, s]], []) };
+  return { ok: true, product, catalog: applyOverlay(unlinkBarcode(cat, barcode), [[barcode, s]], []) };
 }

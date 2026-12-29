@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { collection, deleteDoc, doc, onSnapshot, query, serverTimestamp, setDoc, where } from "firebase/firestore";
 import { db } from "../firebase";
 import type { Area, CountDoc, Product, UnknownItem, UserDoc } from "../types";
-import { aliasData, aliasRef, defineBarcode, loadCatalog, refreshCatalog, type Catalog } from "../lib/catalog";
+import { aliasData, aliasRef, defineBarcode, loadCatalog, refreshCatalog, watchAliases, type Catalog } from "../lib/catalog";
 import { findProduct } from "../lib/codeMatch";
 import { locationInArea } from "../lib/areas";
 import { compressPhoto } from "../lib/photo";
@@ -144,6 +144,9 @@ export default function Counting({ me, area, onRelease, canDefine, lockFinished,
     setMsg("נשלח למנהל");
     setMode("idle");
   };
+
+  const loaded = catalog !== null;
+  useEffect(() => (loaded ? watchAliases(setCatalog) : undefined), [loaded]);
 
   /** Admin: tie the unknown code to a מקט of the catalog, then count it straight away. */
   const defineAndCount = (code: string, sku: string): string | null => {
