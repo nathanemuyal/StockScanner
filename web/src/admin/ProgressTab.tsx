@@ -17,8 +17,13 @@ export default function ProgressTab() {
   const stats = useMemo(() => computeStats(counts, areas), [counts, areas]);
   const [catalog, setCatalog] = useState<Catalog | null>(null);
   useEffect(() => { loadCatalog().then(setCatalog).catch(() => setErr("טעינת הקטלוג נכשלה")); }, []);
-  const total = useMemo(() => (catalog ? new Set(catalog.list.map((p) => p.sku)).size : 0), [catalog]);
-  const left = useMemo(() => (catalog ? uncountedProducts(catalog.list, counts) : []), [catalog, counts]);
+  // a מקט of the secondary catalog is not expected to be in the warehouse: it is part of the total only once counted
+  const expected = useMemo(() => {
+    const done = new Set(counts.map((c) => c.sku));
+    return catalog?.list.filter((p) => !p.secondary || done.has(p.sku)) ?? [];
+  }, [catalog, counts]);
+  const total = useMemo(() => new Set(expected.map((p) => p.sku)).size, [expected]);
+  const left = useMemo(() => uncountedProducts(expected, counts), [expected, counts]);
   const rows = useMemo(() => (q.trim() ? searchCounts(counts, q).slice(0, 100) : lastCounts(counts, 20)), [counts, q]);
 
   const run = async (f: () => Promise<unknown>) => { setErr(""); try { await f(); } catch (e) { setErr((e as Error).message); } };

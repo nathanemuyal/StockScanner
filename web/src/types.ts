@@ -11,6 +11,8 @@ export interface Product {
   barcodes?: BarcodeInfo[];
   /** added by hand in the admin catalog tab (extraProducts), not by the Excel import */
   manual?: boolean;
+  /** set when loading: comes from the secondary catalog, because the main one has no such מקט */
+  secondary?: boolean;
 }
 
 export type BarcodeRole = "בודד" | "אריזה" | "מעורב";
@@ -39,9 +41,16 @@ export interface SettingsConfig {
   catalogChunks: number;
   catalogFileName: string;
   catalogUploadedAt: Timestamp | null;
+  /** secondary catalog: only fills in מקטים missing from the main one. chunks = 0: removed */
+  secondaryVersion?: number;
+  secondaryChunks?: number;
+  secondaryFileName?: string;
+  secondaryUploadedAt?: Timestamp | null;
 }
 
 export interface CatalogChunk { idx: number; version: number; products: Product[] }
+/** A chunk of the secondary catalog. No `version` field, so that queries for the main catalog's chunks never see it. */
+export interface SecondaryChunk { idx: number; secondaryVersion: number; products: Product[] }
 
 export interface Area {
   id: string;

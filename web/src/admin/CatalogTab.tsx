@@ -1,18 +1,61 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import Button from "../ui/Button";
 import { Notice } from "../ui/Notice";
 import { parseCatalogExcel } from "../lib/excel";
 import { collection, onSnapshot, query, where } from "firebase/firestore";
 import { auth, db } from "../firebase";
-import { addManualProduct, deleteManualProduct, loadCatalog, uploadCatalog, type Catalog } from "../lib/catalog";
+import { addManualProduct, deleteManualProduct, loadCatalog, removeSecondaryCatalog, uploadCatalog, type Catalog, type CatalogKind } from "../lib/catalog";
 import type { ExtraProductDoc, ParseError, Product } from "../types";
 import { useSettings } from "./hooks";
 import { fmtTime, validateManualSku } from "./logic";
 
 export default function CatalogTab() {
   const { settings } = useSettings();
-  const [count, setCount] = useState<number | null>(null);
-  useEffect(() => { setCount(null); if (settings?.catalogVersion) loadCatalog().then((c) => setCount(c.list.length)).catch(() => {}); }, [settings?.catalogVersion]);
+  const [count, setCount] = useState<{ total: number; secondary: number } | null>(null);
+  const [removing, setRemoving] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const loaded = !!settings?.catalogVersion || !!settings?.secondaryChunks;
+  const versions = `${settings?.catalogVersion ?? 0}/${settings?.secondaryVersion ?? 0}`;
+  const recount = () => loadCatalog()
+    .then((c) => setCount({ total: c.list.length, secondary: c.list.filter((p) => p.secondary).length })).catch(() => {});
+  useEffect(() => { setCount(null); if (loaded) void recount(); }, [loaded, versions]);
+
+  async function removeSecondary() {
+    if (!confirm("להסיר את הקטלוג הנוסף? המקטים שנשאבו ממנו לא יזוהו יותר בסריקה. ספירות שכבר נעשו להם יישארו.")) return;
+    setRemoving(true); setErr(null);
+    try { await removeSecondaryCatalog(); } catch (e) { setErr("ההסרה נכשלה: " + (e as Error).message); }
+    setRemoving(false);
+  }
+
+  return (
+    <>
+      <div className="card">
+        <h2>קטלוג נוכחי</h2>
+        {settings?.catalogVersion ? (
+          <p>קובץ: <b>{settings.catalogFileName}</b><br />הועלה: {fmtTime(settings.catalogUploadedAt)}<br />
+            מוצרים: {count?.total ?? "טוען…"} (גרסה {settings.catalogVersion}){!!count?.secondary && `, מתוכם ${count.secondary} מהקטלוג הנוסף`}</p>
+        ) : <p className="muted">עדיין לא הועלה קטלוג.</p>}
+      </div>
+      <CatalogUpload kind="main" title="העלאת אקסל מקורי"
+        note="החלפת הקטלוג אינה מוחקת ספירות קיימות ואינה מוחקת מקטים שנוספו ידנית או את הקטלוג הנוסף; הם נשארים כפי שהם." />
+      <CatalogUpload kind="secondary" title="קטלוג נוסף (להשלמת מקטים חסרים)"
+        note="מקטים שחסרים בקטלוג הראשי יישאבו מכאן. מקט או ברקוד שקיים בקטלוג הראשי נשאר תמיד לפי הראשי.">
+        {settings?.secondaryChunks ? (
+          <>
+            <p style={{ margin: 0 }}>קובץ: <b>{settings.secondaryFileName}</b><br />הועלה: {fmtTime(settings.secondaryUploadedAt)}<br />
+              מוצרים שנשאבו ממנו: {count?.secondary ?? "טוען…"}</p>
+            <Button type="button" variant="danger" disabled={removing} onClick={removeSecondary}>הסר קטלוג נוסף</Button>
+          </>
+        ) : <p className="muted" style={{ margin: 0 }}>לא הועלה קטלוג נוסף.</p>}
+        {err && <Notice kind="error">{err}</Notice>}
+      </CatalogUpload>
+      <ManualSkus version={versions} onChange={recount} />
+    </>
+  );
+}
+
+/** Choose an Excel, see what was read from it, confirm the upload. */
+function CatalogUpload({ kind, title, note, children }: { kind: CatalogKind; title: string; note: string; children?: ReactNode }) {
   const [parsed, setParsed] = useState<{ name: string; products: Product[]; errors: ParseError[] } | null>(null);
   const [progress, setProgress] = useState<[number, number] | null>(null);
   const [msg, setMsg] = useState<{ kind: "success" | "error"; text: string } | null>(null);
@@ -60,8 +103,8 @@ export default function CatalogTab() {
     if (!parsed) return;
     setProgress([0, 1]); setMsg(null);
     try {
-      const r = await uploadCatalog(parsed.products, parsed.name, (d, t) => setProgress([d, t]));
-      setMsg({ kind: "success", text: `הקטלוג הועלה (גרסה ${r.version}, ${parsed.products.length} מוצרים)` });
+      const r = await uploadCatalog(parsed.products, parsed.name, (d, t) => setProgress([d, t]), kind);
+      setMsg({ kind: "success", text: `${kind === "main" ? "הקטלוג" : "הקטלוג הנוסף"} הועלה (גרסה ${r.version}, ${parsed.products.length} מוצרים)` });
       setParsed(null);
     } catch (e) { setMsg({ kind: "error", text: "ההעלאה נכשלה: " + (e as Error).message }); }
     setProgress(null);
@@ -69,16 +112,10 @@ export default function CatalogTab() {
 
   return (
     <>
-      <div className="card">
-        <h2>קטלוג נוכחי</h2>
-        {settings?.catalogVersion ? (
-          <p>קובץ: <b>{settings.catalogFileName}</b><br />הועלה: {fmtTime(settings.catalogUploadedAt)}<br />
-            מוצרים: {count ?? "טוען…"} (גרסה {settings.catalogVersion})</p>
-        ) : <p className="muted">עדיין לא הועלה קטלוג.</p>}
-      </div>
       <div className="card" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-        <h2>העלאת אקסל מקורי</h2>
-        <Notice kind="warning">החלפת הקטלוג אינה מוחקת ספירות קיימות ואינה מוחקת מקטים שנוספו ידנית; הם נשארים כפי שהם.</Notice>
+        <h2>{title}</h2>
+        {children}
+        <Notice kind={kind === "main" ? "warning" : "info"}>{note}</Notice>
         <div
           className={`dropzone${dragging ? " dragging" : ""}${progress ? " disabled" : ""}`}
           role="button"
@@ -93,7 +130,7 @@ export default function CatalogTab() {
         >
           גרור לכאן קובץ אקסל או לחץ לבחירה
         </div>
-        <input ref={inputRef} type="file" accept=".xlsx,.xls" onChange={(e) => handleFile(e.target.files?.[0])} disabled={!!progress} />
+        <input ref={inputRef} type="file" aria-label={title} accept=".xlsx,.xls" onChange={(e) => handleFile(e.target.files?.[0])} disabled={!!progress} />
         {parsed && (
           <>
             <Notice kind={parsed.products.length ? "info" : "error"}>
@@ -111,7 +148,6 @@ export default function CatalogTab() {
         {progress && <div><progress value={progress[0]} max={progress[1]} style={{ width: "100%" }} /> <span className="muted">{progress[0]}/{progress[1]}</span></div>}
         {msg && <Notice kind={msg.kind}>{msg.text}</Notice>}
       </div>
-      <ManualSkus version={settings?.catalogVersion ?? 0} onChange={() => loadCatalog().then((c) => setCount(c.list.length)).catch(() => {})} />
     </>
   );
 }
@@ -119,7 +155,7 @@ export default function CatalogTab() {
 type ManualRow = ExtraProductDoc & { id: string };
 
 /** מקטים missing from the Excel: the owner adds them by hand. They live in extraProducts, so a new import keeps them. */
-function ManualSkus({ version, onChange }: { version: number; onChange: () => void }) {
+function ManualSkus({ version, onChange }: { version: string; onChange: () => void }) {
   const [cat, setCat] = useState<Catalog | null>(null);
   const [rows, setRows] = useState<ManualRow[]>([]);
   const [sku, setSku] = useState("");

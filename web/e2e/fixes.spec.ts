@@ -43,7 +43,7 @@ test("a cut catalog upload leaves the current catalog whole; the next upload cle
 
   await adminLogin(a.page);
   await adminTab(a.page, "קטלוג");
-  await a.page.locator("input[type=file]").setInputFiles({ name: "new.xlsx", mimeType: "application/octet-stream", buffer: catalogXlsx() });
+  await a.page.getByLabel("העלאת אקסל מקורי").setInputFiles({ name: "new.xlsx", mimeType: "application/octet-stream", buffer: catalogXlsx() });
   await a.page.getByRole("button", { name: "אשר והעלה" }).click();
   await expect(a.page.getByText("הקטלוג הועלה (גרסה 2")).toBeVisible();
   expect((await listDocsRest("catalog")).map((d) => d.id)).toEqual(["v2_0"]);

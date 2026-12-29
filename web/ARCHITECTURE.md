@@ -49,8 +49,10 @@ All UI text is **Hebrew, RTL** (`<html dir="rtl" lang="he">`). Mobile-first, big
 config/admins      { uids: string[], owner: string, members: { [uid]: { email, addedAt } } }
 config/settings    { joinToken: string, areaMode: "assigned" | "self",
                      catalogVersion: number, catalogChunks: number,
-                     catalogFileName: string, catalogUploadedAt: Timestamp }
+                     catalogFileName: string, catalogUploadedAt: Timestamp,
+                     secondaryVersion?, secondaryChunks? (0 = removed), secondaryFileName?, secondaryUploadedAt? }
 catalog/{chunkIdx} { idx: number, version: number, products: Product[] }   // ≤ 400 products/chunk
+                   // secondary catalog: ids s{version}_{idx}, `secondaryVersion` instead of `version`
 areas/{areaId}     { name: string, locationPrefixes: string[], assignedUid: string | null,
                      createdAt }
 users/{uid}        { name, phone, status: "pending"|"approved"|"blocked",
@@ -96,6 +98,10 @@ extraProducts/{sku}      { sku, barcode, description, location, extra, barcodes?
   cache). Upload of a new Excel: write chunks with `version = old+1` under new ids (`v{version}_{idx}`, never over the
   chunks in use), then bump `config/settings.catalogVersion`/`catalogChunks`, then delete the old chunks. A load whose
   chunk count does not match `catalogChunks` is refused rather than counted against.
+- Secondary catalog (catalog tab, "קטלוג נוסף"): a second Excel that only fills gaps. `applyOverlay` takes from it the
+  מקטים that are neither in the main Excel nor manual, marked `secondary: true` in memory. A barcode that already belongs
+  to a מקט (main, manual or link, also in another spelling) is not taken. It is merged at load time, so replacing either
+  file recomputes what is missing. The progress tab ignores its uncounted מקטים.
 - `countId` = `${location}__${sku}__${barcode}` (lib/counts.ts, like Android's (sku, location, barcode) row; a package
   and a unit barcode on one shelf are two rows). Old `${location}__${sku}` docs are still read. A second worker
   counting the same row overwrites it (last-write-wins). Scanning a מקט instead of a barcode counts under the primary barcode.

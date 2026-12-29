@@ -39,7 +39,7 @@ test.describe("manual מקט (owner adds a product missing from the Excel)", () 
     await expect.poll(countsByLoc).toContainEqual(expect.objectContaining({ sku: "02001", barcode: "7290000000102", quantity: 3 }));
 
     // a new Excel import keeps the manual מקט
-    await admin.page.locator('input[type="file"]').setInputFiles({
+    await admin.page.getByLabel("העלאת אקסל מקורי").setInputFiles({
       name: "new.xlsx", mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", buffer: catalogXlsx(PRODUCTS.slice(0, 2)),
     });
     await admin.page.getByRole("button", { name: "אשר והעלה" }).click();

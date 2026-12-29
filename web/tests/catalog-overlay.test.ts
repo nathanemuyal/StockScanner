@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { applyOverlay, defineBarcode, indexCatalog, unlinkBarcode } from "../src/lib/catalog";
+import { findProduct } from "../src/lib/codeMatch";
 import { countId, legacyCountId, unitsQuantity } from "../src/lib/counts";
 import type { Product } from "../src/types";
 
@@ -114,5 +115,42 @@ describe("manual מקטים (owner adds a product missing from the Excel)", () =
     expect(c.bySku.get("0099")?.description).toBe("מהאקסל");
     expect(c.bySku.get("0099")?.manual).toBeUndefined();
     expect(c.list).toHaveLength(1);
+  });
+});
+
+describe("secondary catalog (fills in מקטים missing from the main one)", () => {
+  const base = indexCatalog([p("0003", "111", "חלב"), p("2", "12345678905")]);
+
+  it("adds only missing מקטים; an existing one keeps the main data and gets nothing from the secondary", () => {
+    const c = applyOverlay(base, [], [], [p("0003", "333", "אחר"), p("0050", "500", "חדש")]);
+    expect(c.list.map((x) => x.sku)).toEqual(["0003", "2", "0050"]);
+    expect(c.bySku.get("0003")?.description).toBe("חלב");
+    expect(c.byBarcode.has("333")).toBe(false);
+    expect(c.byBarcode.get("500")).toMatchObject({ sku: "0050", secondary: true });
+    expect(base.list).toHaveLength(2);
+  });
+  it("a barcode of the main catalog never moves, also in another spelling", () => {
+    const c = applyOverlay(base, [], [], [p("50", "111"), p("51", "012345678905")]);
+    expect(c.byBarcode.get("111")?.sku).toBe("0003");
+    expect(findProduct(c, "012345678905")?.product.sku).toBe("2");
+    expect([c.bySku.get("50")?.barcode, c.bySku.get("51")?.barcode]).toEqual(["", ""]);
+  });
+  it("a barcode that is the מקט of another product does not take it over", () => {
+    const c = applyOverlay(base, [], [], [p("50", "0003")]);
+    expect(findProduct(c, "0003")?.product.description).toBe("חלב");
+    expect(findProduct(c, "50")).toMatchObject({ product: { sku: "50" }, barcode: "" });
+  });
+  it("keeps package barcodes with their role and content", () => {
+    const c = applyOverlay(base, [], [], [{ ...p("50", "500"), barcodes: [{ barcode: "501", role: "אריזה", content: 12, seq: 0 }] }]);
+    expect(c.byBarcode.get("501")?.sku).toBe("50");
+    expect(c.info.get("501")).toMatchObject({ role: "אריזה", content: 12 });
+    expect(c.barcodeRows).toContainEqual({ barcode: "501", sku: "50", role: "אריזה", content: 12 });
+  });
+  it("manual מקטים and admin links come before it, and a link may point to it", () => {
+    const c = applyOverlay(base, [["500", "2"], ["900", "50"]], [{ ...p("60", "600", "ידני"), manual: true }], [p("50", "500"), p("60", "601")]);
+    expect(c.byBarcode.get("500")?.sku).toBe("2");
+    expect(c.byBarcode.get("900")?.sku).toBe("50");
+    expect(c.bySku.get("60")?.description).toBe("ידני");
+    expect(c.byBarcode.has("601")).toBe(false);
   });
 });
