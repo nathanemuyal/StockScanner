@@ -25,8 +25,8 @@ All UI text is **Hebrew, RTL** (`<html dir="rtl" lang="he">`). Mobile-first, big
   `config/admins` (tab "מנהלים": create the Email/Password account via a secondary Firebase app so
   the owner stays signed in, or add by UID; remove = arrayRemove, the login account remains).
 - **Opening the app (`/`) as an admin** goes straight to `/admin`: a signed-in email account always, a promoted
-  worker once `config/admins` confirms it. The panel's "לעבודה" button passes `state.work`, which keeps a promoted
-  worker on the counting screen (with a "חזרה לניהול" link) until the app is opened again.
+  worker once `config/admins` confirms it.
+  Admins have no worker screen: they count from the panel's "ספירה" tab, a promoted worker under their own name.
 - **Owner's product check**: "זיהוי מוצר" in the panel's header (`ProductScan`, owner only) opens the camera and shows
   which product a barcode is. Nothing is counted; an unknown barcode can be linked to an existing catalog מקט
   (`barcodeAliases`), never to a new one, and such a link can be changed or cancelled (barcodes of the Excel cannot).

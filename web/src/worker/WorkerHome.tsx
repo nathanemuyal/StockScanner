@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Link, Navigate, useLocation } from "react-router-dom";
+import { Link, Navigate } from "react-router-dom";
 import { onAuthStateChanged, type User } from "firebase/auth";
 import { doc, getDoc, onSnapshot, serverTimestamp, updateDoc } from "firebase/firestore";
 import { auth, db } from "../firebase";
@@ -26,7 +26,7 @@ function useOnline() {
 }
 
 /**
- * Admins land in the panel right away. An email account is always an admin's; a worker the owner promoted is looked up
+ * Admins land in the panel right away and count from its "ספירה" tab. An email account is always an admin's; a worker the owner promoted is looked up
  * in config/admins (denied for everyone else) in the background, so plain workers never wait for it.
  */
 function useIsAdmin(user: User | null | undefined) {
@@ -49,8 +49,6 @@ export default function WorkerHome() {
 
   useEffect(() => onAuthStateChanged(auth, setUser), []);
   const isAdmin = useIsAdmin(user);
-  // set by the panel's "לעבודה" button: a promoted worker who chose to count stays here
-  const toWork = (useLocation().state as { work?: boolean } | null)?.work === true;
 
   const uid = user?.uid;
   const status = me?.status;
@@ -77,12 +75,9 @@ export default function WorkerHome() {
     lastHold.current = null;
   }, [me]);
 
-  if (isAdmin && !(user?.isAnonymous && toWork)) return <Navigate to="/admin" replace />;
+  if (isAdmin) return <Navigate to="/admin" replace />;
 
-  const banner = <>
-    {!online && <div className="w-offline">אין חיבור - עובד במצב לא מקוון</div>}
-    {isAdmin && <div className="w-to-admin"><Link to="/admin">חזרה לניהול</Link></div>}
-  </>;
+  const banner = !online && <div className="w-offline">אין חיבור - עובד במצב לא מקוון</div>;
   const wrap = (body: React.ReactNode) => <Screen title="ספירת מלאי">{banner}<InstallPrompt />{body}</Screen>;
 
   if (user === undefined || me === undefined) return wrap(<Loading />);
