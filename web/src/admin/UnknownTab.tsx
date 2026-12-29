@@ -127,12 +127,14 @@ function ItemCard({ row, catalog, onError }: { row: Row; catalog: Catalog | null
   );
 }
 
-function LinkPicker({ catalog, busy, onPick, onCancel }: { catalog: Catalog | null; busy: boolean; onPick: (p: Product) => void; onCancel: () => void }) {
+/** Search the catalog and pick the מקט a barcode belongs to (an exact מקט comes first). */
+export function LinkPicker({ catalog, busy, onPick, onCancel }: { catalog: Catalog | null; busy: boolean; onPick: (p: Product) => void; onCancel: () => void }) {
   const [text, setText] = useState("");
   const results = useMemo(() => {
     const words = text.trim().toLowerCase().split(/\s+/).filter(Boolean);
     if (!catalog || text.trim().length < 2) return [];
-    return catalog.list.filter((p) => { const h = `${p.sku} ${p.description}`.toLowerCase(); return words.every((w) => h.includes(w)); }).slice(0, 20);
+    return catalog.list.filter((p) => { const h = `${p.sku} ${p.description}`.toLowerCase(); return words.every((w) => h.includes(w)); })
+      .sort((a, b) => Number(b.sku === text.trim()) - Number(a.sku === text.trim())).slice(0, 20);
   }, [catalog, text]);
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>

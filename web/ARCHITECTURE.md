@@ -28,7 +28,8 @@ All UI text is **Hebrew, RTL** (`<html dir="rtl" lang="he">`). Mobile-first, big
   worker once `config/admins` confirms it. The panel's "לעבודה" button passes `state.work`, which keeps a promoted
   worker on the counting screen (with a "חזרה לניהול" link) until the app is opened again.
 - **Owner's product check**: "זיהוי מוצר" in the panel's header (`ProductScan`, owner only) opens the camera and shows
-  which product a barcode is. Reads the catalog only; nothing is counted or saved.
+  which product a barcode is. Nothing is counted; an unknown barcode can be linked to an existing catalog מקט
+  (`barcodeAliases`), never to a new one.
 - **Worker**: Firebase **Anonymous** auth. Joins by scanning a QR → URL
   `https://<host>/join?t=<joinToken>`. Enters name + phone → creates `users/{uid}` with
   `status: "pending"`. Admin approves → `"approved"` (or `"blocked"`). Worker waits on a
