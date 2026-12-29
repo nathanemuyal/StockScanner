@@ -9,6 +9,7 @@
  */
 import { expandUpcE, hasValidGtinCheckDigit } from "./scanPipeline";
 import type { Catalog } from "./catalog";
+import type { Product } from "../types";
 
 /** Drop an AIM symbology identifier ("]C1", "]E0", "]d2", "]Q3"...) and leading FNC1/GS characters. */
 export function stripPrefix(code: string): string {
@@ -55,4 +56,15 @@ export function findCatalogCode(catalog: Catalog, scanned: string): string | nul
     if (hit) return hit;
   }
   return null;
+}
+
+export interface ProductHit { product: Product; barcode: string }
+
+/** The product a scanned or typed code stands for: a barcode (in the catalog's own spelling), else a מקט. */
+export function findProduct(catalog: Catalog, code: string): ProductHit | null {
+  const barcode = findCatalogCode(catalog, code);
+  const product = barcode ? catalog.byBarcode.get(barcode) : undefined;
+  if (barcode && product) return { product, barcode };
+  const bySku = catalog.bySku.get(code);
+  return bySku ? { product: bySku, barcode: bySku.barcode } : null;
 }

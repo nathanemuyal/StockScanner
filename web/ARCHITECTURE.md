@@ -27,6 +27,8 @@ All UI text is **Hebrew, RTL** (`<html dir="rtl" lang="he">`). Mobile-first, big
 - **Opening the app (`/`) as an admin** goes straight to `/admin`: a signed-in email account always, a promoted
   worker once `config/admins` confirms it. The panel's "לעבודה" button passes `state.work`, which keeps a promoted
   worker on the counting screen (with a "חזרה לניהול" link) until the app is opened again.
+- **Owner's product check**: "זיהוי מוצר" in the panel's header (`ProductScan`, owner only) opens the camera and shows
+  which product a barcode is. Reads the catalog only; nothing is counted or saved.
 - **Worker**: Firebase **Anonymous** auth. Joins by scanning a QR → URL
   `https://<host>/join?t=<joinToken>`. Enters name + phone → creates `users/{uid}` with
   `status: "pending"`. Admin approves → `"approved"` (or `"blocked"`). Worker waits on a
