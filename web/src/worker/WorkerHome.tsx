@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, Navigate, useLocation } from "react-router-dom";
 import { onAuthStateChanged, type User } from "firebase/auth";
-import { doc, onSnapshot, serverTimestamp, updateDoc } from "firebase/firestore";
+import { doc, getDoc, onSnapshot, serverTimestamp, updateDoc } from "firebase/firestore";
 import { auth, db } from "../firebase";
 import type { UserDoc } from "../types";
 import Screen, { Loading } from "../ui/Screen";
@@ -25,12 +25,32 @@ function useOnline() {
   return on;
 }
 
+/**
+ * Admins land in the panel right away. An email account is always an admin's; a worker the owner promoted is looked up
+ * in config/admins (denied for everyone else) in the background, so plain workers never wait for it.
+ */
+function useIsAdmin(user: User | null | undefined) {
+  const [adminUid, setAdminUid] = useState<string | null>(null);
+  useEffect(() => {
+    if (!user?.isAnonymous) return;
+    let live = true;
+    getDoc(doc(db, "config", "admins"))
+      .then((s) => { if (live && s.data()?.uids?.includes(user.uid)) setAdminUid(user.uid); })
+      .catch(() => undefined); // not an admin: permission denied
+    return () => { live = false; };
+  }, [user]);
+  return !!user && (!user.isAnonymous || adminUid === user.uid);
+}
+
 export default function WorkerHome() {
   const online = useOnline();
   const [user, setUser] = useState<User | null | undefined>(undefined);
   const [me, setMe] = useState<UserDoc | null | undefined>(undefined);
 
   useEffect(() => onAuthStateChanged(auth, setUser), []);
+  const isAdmin = useIsAdmin(user);
+  // set by the panel's "לעבודה" button: a promoted worker who chose to count stays here
+  const toWork = (useLocation().state as { work?: boolean } | null)?.work === true;
 
   const uid = user?.uid;
   const status = me?.status;
@@ -57,7 +77,12 @@ export default function WorkerHome() {
     lastHold.current = null;
   }, [me]);
 
-  const banner = !online && <div className="w-offline">אין חיבור - עובד במצב לא מקוון</div>;
+  if (isAdmin && !(user?.isAnonymous && toWork)) return <Navigate to="/admin" replace />;
+
+  const banner = <>
+    {!online && <div className="w-offline">אין חיבור - עובד במצב לא מקוון</div>}
+    {isAdmin && <div className="w-to-admin"><Link to="/admin">חזרה לניהול</Link></div>}
+  </>;
   const wrap = (body: React.ReactNode) => <Screen title="ספירת מלאי">{banner}<InstallPrompt />{body}</Screen>;
 
   if (user === undefined || me === undefined) return wrap(<Loading />);
