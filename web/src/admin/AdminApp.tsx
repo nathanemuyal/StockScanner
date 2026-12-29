@@ -109,9 +109,8 @@ export default function AdminApp() {
   const Active = (tabs.find((t) => t[0] === tab) ?? tabs[0])[3];
   return (
     <div className="admin">
-      <Screen title="ניהול ספירה" actions={<>{isOwner && <ProductScan />}{auth.currentUser?.isAnonymous
-        ? <Button variant="secondary" onClick={() => nav("/", { state: { work: true } })}>לעבודה</Button> /* signing out would drop the worker's identity */
-        : <Button variant="secondary" onClick={() => signOut(auth)}>התנתק</Button>}</>} />
+      <Screen title="ניהול ספירה" actions={<>{isOwner && <ProductScan />}{!auth.currentUser?.isAnonymous /* for a promoted worker, signing out would drop their identity */
+        && <Button variant="secondary" onClick={() => signOut(auth)}>התנתק</Button>}</>} />
 
       {/* desktop: slim icon rail on the side that expands on hover or with the ☰ button */}
       <nav className={`rail noprint${pinned ? " open" : ""}`} aria-label="תפריט ניהול">
