@@ -14,7 +14,7 @@ test.describe("admin setup", () => {
     await adminLogin(page);
 
     await adminTab(page, "קטלוג");
-    await page.locator('input[type="file"]').setInputFiles({
+    await page.getByLabel("העלאת אקסל מקורי").setInputFiles({
       name: "stock.xlsx", mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", buffer: catalogXlsx(),
     });
     await expect(page.getByText(`stock.xlsx: ${PRODUCTS.length} מוצרים תקינים, 0 שגיאות`)).toBeVisible();

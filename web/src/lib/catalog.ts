@@ -1,7 +1,8 @@
 import { collection, deleteDoc, doc, getDocs, getDoc, setDoc, getDocFromCache, getDocsFromCache, onSnapshot, query, where, writeBatch, serverTimestamp, type Query, type QueryDocumentSnapshot, type Timestamp } from "firebase/firestore";
 import { db } from "../firebase";
 import type { ExtraProductDoc } from "../types";
-import type { BarcodeInfo, CatalogChunk, Product, SettingsConfig } from "../types";
+import { findCatalogCode } from "./codeMatch";
+import type { BarcodeInfo, CatalogChunk, Product, SecondaryChunk, SettingsConfig } from "../types";
 
 export const CHUNK_SIZE = 400;
 
@@ -45,54 +46,59 @@ export function indexCatalog(list: Product[], version = 0): Catalog {
   return { version, list, byBarcode, bySku, info, barcodeRows: rows, aliases: new Map() };
 }
 
+/** main: the catalog itself. secondary: a second Excel that only fills in מקטים missing from the main one. */
+export type CatalogKind = "main" | "secondary";
+const versionField = (kind: CatalogKind) => (kind === "main" ? "version" : "secondaryVersion");
+
 /**
  * Admin: write chunks with version = old+1 under NEW doc ids, then bump config/settings, then delete the old chunks.
  * The chunks in use are never overwritten: an upload cut in the middle leaves the current catalog whole.
  * Writes are batched (<= 3 chunk docs per batch to stay under the 10MiB batch limit).
+ * The two catalogs have separate versions; uploading one never touches the other.
  */
 export async function uploadCatalog(
   products: Product[],
   fileName: string,
   onProgress?: (done: number, total: number) => void,
+  kind: CatalogKind = "main",
 ): Promise<{ version: number; chunks: number }> {
   const settingsRef = doc(db, "config", "settings");
   const snap = await getDoc(settingsRef);
   const old = snap.exists() ? (snap.data() as Partial<SettingsConfig>) : {};
-  const oldVersion = old.catalogVersion ?? 0;
+  const oldVersion = (kind === "main" ? old.catalogVersion : old.secondaryVersion) ?? 0;
   const version = oldVersion + 1;
+  const field = versionField(kind);
 
-  const chunks: CatalogChunk[] = [];
+  const chunks: (CatalogChunk | SecondaryChunk)[] = [];
   for (let i = 0; i < products.length; i += CHUNK_SIZE) {
-    chunks.push({ idx: i / CHUNK_SIZE, version, products: products.slice(i, i + CHUNK_SIZE) });
+    const part = { idx: i / CHUNK_SIZE, products: products.slice(i, i + CHUNK_SIZE) };
+    chunks.push(kind === "main" ? { ...part, version } : { ...part, secondaryVersion: version });
   }
 
   // leftovers of an earlier upload that was cut before the switch: they carry the version we are about to use
-  await deleteChunks(query(collection(db, "catalog"), where("version", ">", oldVersion)));
+  await deleteChunks(query(collection(db, "catalog"), where(field, ">", oldVersion)));
 
   const PER_BATCH = 3;
   for (let i = 0; i < chunks.length; i += PER_BATCH) {
     const batch = writeBatch(db);
-    for (const c of chunks.slice(i, i + PER_BATCH)) batch.set(doc(db, "catalog", `v${version}_${c.idx}`), c);
+    for (const c of chunks.slice(i, i + PER_BATCH)) batch.set(doc(db, "catalog", `${kind === "main" ? "v" : "s"}${version}_${c.idx}`), c);
     await batch.commit();
     onProgress?.(Math.min(i + PER_BATCH, chunks.length), chunks.length);
   }
 
-  await writeBatch(db)
-    .set(
-      settingsRef,
-      {
-        catalogVersion: version,
-        catalogChunks: chunks.length,
-        catalogFileName: fileName,
-        catalogUploadedAt: serverTimestamp(),
-      },
-      { merge: true },
-    )
-    .commit();
+  const update: Partial<Record<keyof SettingsConfig, unknown>> = kind === "main"
+    ? { catalogVersion: version, catalogChunks: chunks.length, catalogFileName: fileName, catalogUploadedAt: serverTimestamp() }
+    : { secondaryVersion: version, secondaryChunks: chunks.length, secondaryFileName: fileName, secondaryUploadedAt: serverTimestamp() };
+  await setDoc(settingsRef, update, { merge: true });
 
   // the new catalog is live already; old chunks that could not be deleted now go with the next upload
-  await deleteChunks(query(collection(db, "catalog"), where("version", "<", version))).catch(() => undefined);
+  await deleteChunks(query(collection(db, "catalog"), where(field, "<", version))).catch(() => undefined);
   return { version, chunks: chunks.length };
+}
+
+/** Owner: stop using the secondary catalog (counts already made for its מקטים are kept). */
+export async function removeSecondaryCatalog(): Promise<void> {
+  await uploadCatalog([], "", undefined, "secondary");
 }
 
 async function deleteChunks(q: Query): Promise<void> {
@@ -113,9 +119,13 @@ export const aliasRef = (barcode: string) => doc(db, "barcodeAliases", aliasId(b
 /** Written with an empty sku, the doc is a cancelled link: it stays, so that open devices learn of it like of a new one. */
 export const aliasData = (barcode: string, sku: string) => ({ barcode, sku, createdAt: serverTimestamp() });
 
-/** Admin-managed additions on top of the chunked catalog (not versioned). aliases = [barcode, sku] in creation order. */
-export function applyOverlay(base: Catalog, aliases: [string, string][], extras: Product[]): Catalog {
-  if (aliases.length === 0 && extras.length === 0) return base;
+/**
+ * Additions on top of the main catalog. aliases = [barcode, sku] in creation order. Order of precedence, for a מקט and
+ * for a barcode: main Excel, manual מקטים, admin links, and last the secondary catalog, which only fills gaps: a מקט
+ * that exists already is not taken from it at all, and a barcode that already belongs to a מקט never moves.
+ */
+export function applyOverlay(base: Catalog, aliases: [string, string][], extras: Product[], secondary: Product[] = []): Catalog {
+  if (aliases.length === 0 && extras.length === 0 && secondary.length === 0) return base;
   const fresh = extras.filter((e) => !base.bySku.has(e.sku));
   const list = [...base.list, ...fresh];
   const bySku = new Map(base.bySku);
@@ -123,23 +133,41 @@ export function applyOverlay(base: Catalog, aliases: [string, string][], extras:
   const info = new Map(base.info);
   const barcodeRows = [...base.barcodeRows];
   const linked = new Map(base.aliases);
-  const add = (barcode: string, sku: string) => {
+  const result: Catalog = { version: base.version, list, byBarcode, bySku, info, barcodeRows, aliases: linked };
+  const add = (barcode: string, sku: string, role: BarcodeInfo["role"] = "בודד", content = 0) => {
     if (!barcode || info.has(barcode)) return;
-    info.set(barcode, { barcode, role: "בודד", content: 0 });
+    info.set(barcode, { barcode, role, content });
     const p = bySku.get(sku);
     if (p) byBarcode.set(barcode, p);
-    barcodeRows.push({ barcode, sku, role: "בודד", content: 0 });
+    barcodeRows.push({ barcode, sku, role, content });
   };
   for (const e of fresh) {
     bySku.set(e.sku, e);
     add(e.barcode, e.sku);
     for (const b of e.barcodes ?? []) add(b.barcode, e.sku);
   }
+  const missing = secondary.filter((p) => !bySku.has(p.sku)).map((p): Product => ({ ...p, secondary: true }));
+  // before the links: a link may point to a מקט of the secondary catalog
+  for (const p of missing) if (!bySku.has(p.sku)) bySku.set(p.sku, p);
   for (const [barcode, sku] of aliases) {
     if (barcode && !info.has(barcode)) linked.set(barcode, sku);
     add(barcode, sku);
   }
-  return { version: base.version, list, byBarcode, bySku, info, barcodeRows, aliases: linked };
+  if (missing.length) {
+    // the same code in another spelling (UPC-A / EAN-13, lost zeros) is taken too; a copy, as the lookup is indexed once per object
+    const before: Catalog = { ...result, byBarcode: new Map(byBarcode) };
+    const taken = (barcode: string, sku: string) => {
+      const hit = findCatalogCode(before, barcode);
+      return !!hit && before.byBarcode.get(hit)?.sku !== sku;
+    };
+    for (const r of indexCatalog(missing).barcodeRows) if (!taken(r.barcode, r.sku)) add(r.barcode, r.sku, r.role, r.content);
+    for (const p of missing) {
+      // counting by מקט uses the primary barcode: it must not be one that belongs to another מקט
+      if (p.barcode && (taken(p.barcode, p.sku) || (info.has(p.barcode) && byBarcode.get(p.barcode)?.sku !== p.sku))) p.barcode = "";
+      list.push(p);
+    }
+  }
+  return result;
 }
 
 /** The catalog without an admin link. A barcode that comes from the Excel (or a manual מקט) is left as it is. */
@@ -193,6 +221,7 @@ function overlay(): { aliases: [string, string][]; extras: Product[] } {
 }
 
 let cache: Catalog | null = null;
+let secondaryCache: { version: number; products: Product[] } = { version: 0, products: [] };
 
 /**
  * Owner: add a מקט missing from the Excel by hand (validate it first with `validateManualSku`). It lives in
@@ -215,16 +244,16 @@ export async function deleteManualProduct(sku: string): Promise<void> {
 
 /** Load all chunks of the current catalog version; cached in memory per version. */
 export async function loadCatalog(force = false): Promise<Catalog> {
-  const base = await loadBaseCatalog(force);
+  const { base, secondary } = await loadBaseCatalog(force);
   const { aliases, extras } = await loadOverlay();
-  return applyOverlay(base, aliases, extras);
+  return applyOverlay(base, aliases, extras, secondary);
 }
 
 /** After a scan that found nothing: pick up what the admin added since the last load (a couple of reads, not all of it). */
 export async function refreshCatalog(): Promise<Catalog> {
-  const base = await loadBaseCatalog(false);
+  const { base, secondary } = await loadBaseCatalog(false);
   const { aliases, extras } = await loadOverlay(true);
-  return applyOverlay(base, aliases, extras);
+  return applyOverlay(base, aliases, extras, secondary);
 }
 
 /**
@@ -241,31 +270,40 @@ export function watchAliases(onChange: (c: Catalog) => void): () => void {
     if (!docs.length || !cache) return;
     for (const d of docs) known.set(d.id, d);
     const { aliases, extras } = overlay();
-    onChange(applyOverlay(cache, aliases, extras));
+    onChange(applyOverlay(cache, aliases, extras, secondaryCache.products));
   }, () => undefined);
 }
 
-async function loadBaseCatalog(force: boolean, retry = true): Promise<Catalog> {
+async function loadBaseCatalog(force: boolean, retry = true): Promise<{ base: Catalog; secondary: Product[] }> {
   const settingsRef = doc(db, "config", "settings");
   // server unreachable -> fall back to the persisted local cache
   const snap = await getDoc(settingsRef).catch(() => getDocFromCache(settingsRef));
   const s = (snap.exists() ? snap.data() : {}) as Partial<SettingsConfig>;
   const version = s.catalogVersion ?? 0;
-  if (!force && cache && cache.version === version) return cache;
-  if (version === 0) {
-    cache = indexCatalog([], 0);
-    return cache;
-  }
-  const q = query(collection(db, "catalog"), where("version", "==", version));
-  const res = await getDocs(q).catch(() => getDocsFromCache(q));
-  const chunks = res.docs.map((d) => d.data() as CatalogChunk).sort((a, b) => a.idx - b.idx);
+  const secondaryVersion = s.secondaryChunks ? s.secondaryVersion ?? 0 : 0;
+  const [main, second] = await Promise.all([
+    !force && cache && cache.version === version ? cache : version === 0 ? indexCatalog([], 0)
+      : readChunks("main", version, s.catalogChunks).then((l) => l && indexCatalog(l, version)),
+    !force && secondaryCache.version === secondaryVersion ? secondaryCache.products : secondaryVersion === 0 ? []
+      : readChunks("secondary", secondaryVersion, s.secondaryChunks),
+  ]);
   // Never count against part of a catalog. The version may have been replaced between the two reads: look once more.
-  if (s.catalogChunks !== undefined && chunks.length !== s.catalogChunks) {
+  if (!main || !second) {
     if (retry) return loadBaseCatalog(force, false);
     throw new Error("catalog incomplete");
   }
-  cache = indexCatalog(chunks.flatMap((c) => c.products), version);
-  return cache;
+  cache = main;
+  secondaryCache = { version: secondaryVersion, products: second };
+  return { base: main, secondary: second };
+}
+
+/** All products of one catalog version, or null when some of its chunks are missing. */
+async function readChunks(kind: CatalogKind, version: number, expected: number | undefined): Promise<Product[] | null> {
+  const q = query(collection(db, "catalog"), where(versionField(kind), "==", version));
+  const res = await getDocs(q).catch(() => getDocsFromCache(q));
+  const chunks = res.docs.map((d) => d.data() as CatalogChunk | SecondaryChunk).sort((a, b) => a.idx - b.idx);
+  if (expected !== undefined && chunks.length !== expected) return null;
+  return chunks.flatMap((c) => c.products);
 }
 
 export type DefineResult =
