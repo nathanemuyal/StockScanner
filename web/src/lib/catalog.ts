@@ -157,6 +157,8 @@ export function applyOverlay(base: Catalog, aliases: [string, string][], extras:
     // the same code in another spelling (UPC-A / EAN-13, lost zeros) is taken too; a copy, as the lookup is indexed once per object
     const before: Catalog = { ...result, byBarcode: new Map(byBarcode) };
     const taken = (barcode: string, sku: string) => {
+      // a מקט can be scanned or typed as a code, and a barcode is looked up first: it must not take over another מקט
+      if (barcode !== sku && bySku.has(barcode)) return true;
       const hit = findCatalogCode(before, barcode);
       return !!hit && before.byBarcode.get(hit)?.sku !== sku;
     };

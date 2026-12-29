@@ -33,7 +33,7 @@ export default function CatalogTab() {
         <h2>קטלוג נוכחי</h2>
         {settings?.catalogVersion ? (
           <p>קובץ: <b>{settings.catalogFileName}</b><br />הועלה: {fmtTime(settings.catalogUploadedAt)}<br />
-            מוצרים: {count?.total ?? "טוען…"} (גרסה {settings.catalogVersion})</p>
+            מוצרים: {count?.total ?? "טוען…"} (גרסה {settings.catalogVersion}){!!count?.secondary && `, מתוכם ${count.secondary} מהקטלוג הנוסף`}</p>
         ) : <p className="muted">עדיין לא הועלה קטלוג.</p>}
       </div>
       <CatalogUpload kind="main" title="העלאת אקסל מקורי"

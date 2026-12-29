@@ -135,6 +135,11 @@ describe("secondary catalog (fills in מקטים missing from the main one)", ()
     expect(findProduct(c, "012345678905")?.product.sku).toBe("2");
     expect([c.bySku.get("50")?.barcode, c.bySku.get("51")?.barcode]).toEqual(["", ""]);
   });
+  it("a barcode that is the מקט of another product does not take it over", () => {
+    const c = applyOverlay(base, [], [], [p("50", "0003")]);
+    expect(findProduct(c, "0003")?.product.description).toBe("חלב");
+    expect(findProduct(c, "50")).toMatchObject({ product: { sku: "50" }, barcode: "" });
+  });
   it("keeps package barcodes with their role and content", () => {
     const c = applyOverlay(base, [], [], [{ ...p("50", "500"), barcodes: [{ barcode: "501", role: "אריזה", content: 12, seq: 0 }] }]);
     expect(c.byBarcode.get("501")?.sku).toBe("50");
