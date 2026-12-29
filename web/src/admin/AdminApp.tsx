@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { useNavigate } from "react-router-dom";
 import { onAuthStateChanged, signInWithEmailAndPassword, signOut, type User } from "firebase/auth";
-import { doc, getDocFromServer, onSnapshot } from "firebase/firestore";
+import { doc, getDocFromCache, getDocFromServer, onSnapshot } from "firebase/firestore";
 import { auth, db } from "../firebase";
 import Screen, { Loading } from "../ui/Screen";
 import Button from "../ui/Button";
@@ -91,6 +91,12 @@ export default function AdminApp() {
         await new Promise((r) => setTimeout(r, 700));
       }
     }
+    if (reason === "unavailable") { // no connection is not a refusal: keep the login, open from what this device last saw
+      const snap = await getDocFromCache(doc(db, "config", "admins")).catch(() => null);
+      if (snap?.data()?.uids?.includes(u.uid)) { setMsg(""); return setGate("admin"); }
+      setMsg("אין חיבור לאינטרנט. בדוק את החיבור ורענן.");
+      return setGate("out");
+    }
     setMsg(reason ? `אין הרשאת מנהל (${reason})` : "אין הרשאת מנהל");
     await signOut(auth);
     setGate("out");
@@ -103,7 +109,7 @@ export default function AdminApp() {
   return (
     <div className="admin">
       <Screen title="ניהול ספירה" actions={auth.currentUser?.isAnonymous
-        ? <Button variant="secondary" onClick={() => nav("/")}>לעבודה</Button> /* signing out would drop the worker's identity */
+        ? <Button variant="secondary" onClick={() => nav("/", { state: { work: true } })}>לעבודה</Button> /* signing out would drop the worker's identity */
         : <Button variant="secondary" onClick={() => signOut(auth)}>התנתק</Button>} />
 
       {/* desktop: slim icon rail on the side that expands on hover or with the ☰ button */}

@@ -24,6 +24,9 @@ All UI text is **Hebrew, RTL** (`<html dir="rtl" lang="he">`). Mobile-first, big
 - **Co-admins**: every uid in `uids` gets the full admin panel. Only the owner can change
   `config/admins` (tab "מנהלים": create the Email/Password account via a secondary Firebase app so
   the owner stays signed in, or add by UID; remove = arrayRemove, the login account remains).
+- **Opening the app (`/`) as an admin** goes straight to `/admin`: a signed-in email account always, a promoted
+  worker once `config/admins` confirms it. The panel's "לעבודה" button passes `state.work`, which keeps a promoted
+  worker on the counting screen (with a "חזרה לניהול" link) until the app is opened again.
 - **Worker**: Firebase **Anonymous** auth. Joins by scanning a QR → URL
   `https://<host>/join?t=<joinToken>`. Enters name + phone → creates `users/{uid}` with
   `status: "pending"`. Admin approves → `"approved"` (or `"blocked"`). Worker waits on a
