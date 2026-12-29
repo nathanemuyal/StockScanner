@@ -62,13 +62,17 @@ export default function AdminApp() {
   useEffect(() => {
     if (gate !== "admin") return;
     // taken off the admin list while the panel is open: close it
-    const lost = () => { setOwnerUid(null); setMsg("אין הרשאת מנהל"); setGate("out"); };
+    const lost = () => {
+      // a promoted worker goes back to the worker screen (which also tells them if they were blocked)
+      if (auth.currentUser?.isAnonymous) return nav("/", { replace: true, state: { demoted: true } });
+      setOwnerUid(null); setMsg("אין הרשאת מנהל"); setGate("out");
+    };
     return onSnapshot(doc(db, "config", "admins"), (d) => {
       const x = d.data() as { owner?: string; uids?: string[] } | undefined;
       setOwnerUid(x?.owner ?? x?.uids?.[0] ?? null); // legacy doc without owner: the first admin, like AdminsTab
       if (x?.uids && !x.uids.includes(auth.currentUser?.uid ?? "")) lost();
     }, lost);
-  }, [gate]);
+  }, [gate, nav]);
   const isOwner = ownerUid !== null && auth.currentUser?.uid === ownerUid;
   const tabs = TABS.filter((t) => isOwner || !OWNER_ONLY.includes(t[0]));
 

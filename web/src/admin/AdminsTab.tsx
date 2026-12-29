@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { deleteApp, getApps, initializeApp } from "firebase/app";
 import { connectAuthEmulator, createUserWithEmailAndPassword, getAuth, signOut } from "firebase/auth";
-import { arrayRemove, arrayUnion, deleteField, doc, onSnapshot, serverTimestamp, updateDoc } from "firebase/firestore";
+import { arrayRemove, arrayUnion, deleteField, doc, getDoc, onSnapshot, serverTimestamp, updateDoc, writeBatch } from "firebase/firestore";
 import { auth, db, firebaseConfig, useEmulator } from "../firebase";
 import Button from "../ui/Button";
 import { Notice } from "../ui/Notice";
@@ -91,9 +91,12 @@ export default function AdminsTab() {
   };
   const remove = (uid: string) => {
     const label = members[uid]?.email ?? uid;
-    if (!confirm(`להסיר את ${label} מהמנהלים? חשבון ההתחברות שלו יישאר אך בלי גישת ניהול.`)) return;
+    if (!confirm(`להסיר את ${label} מהמנהלים? מי שהיה עובד יחזור למסך העובד; חשבון עם אימייל יישאר אך בלי גישת ניהול.`)) return;
     run(async () => {
-      await updateDoc(doc(db, "config", "admins"), { ...base(), uids: arrayRemove(uid), [`members.${uid}`]: deleteField() });
+      const b = writeBatch(db), userRef = doc(db, "users", uid);
+      b.update(doc(db, "config", "admins"), { ...base(), uids: arrayRemove(uid), [`members.${uid}`]: deleteField() });
+      if ((await getDoc(userRef)).exists()) b.update(userRef, { admin: deleteField() }); // a promoted worker
+      await b.commit();
     });
   };
 
