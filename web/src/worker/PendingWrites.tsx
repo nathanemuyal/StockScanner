@@ -2,9 +2,14 @@ import { useEffect, useState } from "react";
 import { collection, onSnapshot, query, where } from "firebase/firestore";
 import { db } from "../firebase";
 
+const SETTLE_MS = 3000;
+const unsentKey = (uid: string) => `unsentCounts:${uid}`;
+/** Did this phone still have unsent counts when it was last counting? After a block the server refuses them silently. */
+export const hadUnsent = (uid: string) => { try { return localStorage.getItem(unsentKey(uid)) === "1"; } catch { return false; } };
+
 /** Shows how many of this worker's counts are saved locally but not yet acknowledged by the server. */
 export default function PendingWrites({ uid }: { uid: string }) {
-  const [n, setN] = useState(0);
+  const [n, setN] = useState<number | null>(null); // null = not known yet
   useEffect(
     () =>
       onSnapshot(
@@ -15,6 +20,14 @@ export default function PendingWrites({ uid }: { uid: string }) {
       ),
     [uid],
   );
-  if (n === 0) return null;
+  // Cleared only a moment after everything was sent: a refused count stops being "pending" too, just before the block shows
+  useEffect(() => {
+    if (n === null) return;
+    const set = (on: boolean) => { try { if (on) localStorage.setItem(unsentKey(uid), "1"); else localStorage.removeItem(unsentKey(uid)); } catch { /* storage unavailable */ } };
+    if (n > 0) { set(true); return; }
+    const t = setTimeout(() => set(false), SETTLE_MS);
+    return () => clearTimeout(t);
+  }, [n, uid]);
+  if (!n) return null;
   return <div className="w-offline">{n} ספירות ממתינות לשליחה</div>;
 }

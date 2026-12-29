@@ -245,6 +245,26 @@ describe("co-admins", () => {
     await assertSucceeds(updateDoc(doc(db, "users/p1"), { status: "approved", areaId: "a1" }));
     await assertSucceeds(updateDoc(doc(db, "config/settings"), { areaMode: "self" }));
   });
+  it("a block by the owner is lifted, or the user deleted, only by the owner", async () => {
+    const u = (by: string) => doc(as(by), "users/w1");
+    await assertSucceeds(updateDoc(u("admin"), { status: "blocked", blockedBy: "admin" }));
+    await assertFails(updateDoc(u("co"), { status: "approved", blockedBy: deleteField() }));
+    await assertFails(updateDoc(u("co"), { status: "approved" }));
+    await assertFails(updateDoc(u("co"), { blockedBy: "co" }));
+    await assertFails(deleteDoc(u("co")));
+    await assertSucceeds(updateDoc(u("co"), { status: "blocked", areaId: null, allowedShelves: arrayUnion("A-1") })); // deciding on a held shelf
+    await assertFails(updateDoc(u("w1"), { status: "approved" }));
+    await assertFails(updateDoc(u("w1"), { blockedBy: "w1" }));
+    await assertSucceeds(updateDoc(u("admin"), { status: "approved", blockedBy: deleteField() }));
+    // a co-admin's own block: any admin; it cannot be signed with the owner's name
+    await assertFails(updateDoc(u("co"), { status: "blocked", blockedBy: "admin" }));
+    await assertSucceeds(updateDoc(u("co"), { status: "blocked", blockedBy: "co" }));
+    await assertSucceeds(updateDoc(u("co"), { status: "approved", blockedBy: deleteField() }));
+    // blocked before blockedBy existed
+    await env.withSecurityRulesDisabled((ctx) => updateDoc(doc(ctx.firestore(), "users/w1"), { status: "blocked" }));
+    await assertSucceeds(updateDoc(u("co"), { status: "approved", blockedBy: deleteField() }));
+    await assertSucceeds(deleteDoc(u("co")));
+  });
   it("owner cannot be removed or changed; no delete", async () => {
     await assertFails(updateDoc(ref("admin"), { uids: arrayRemove("admin") }));
     await assertFails(updateDoc(ref("admin"), { owner: "co" }));

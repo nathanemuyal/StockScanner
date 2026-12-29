@@ -10,7 +10,7 @@ import Button from "../ui/Button";
 import InstallPrompt from "../ui/InstallPrompt";
 import JoinScan from "./JoinScan";
 import Counting from "./Counting";
-import PendingWrites from "./PendingWrites";
+import PendingWrites, { hadUnsent } from "./PendingWrites";
 import { SHELF_MAX_SKUS } from "../lib/anomalies";
 import "./worker.css";
 
@@ -89,7 +89,10 @@ export default function WorkerHome() {
     <JoinScan />
   </>);
   if (me.status === "pending") return wrap(<Notice kind="info">שלום {me.name}, ממתין לאישור המנהל... המסך יתעדכן אוטומטית.</Notice>);
-  if (me.status === "blocked") return wrap(<Notice kind="error">הגישה שלך נחסמה. פנה למנהל.</Notice>);
+  if (me.status === "blocked") return wrap(<>
+    <Notice kind="error">הגישה שלך נחסמה. פנה למנהל.</Notice>
+    {hadUnsent(me.uid) && <Notice kind="warning">ייתכן שספירות שעוד לא נשלחו מהטלפון הזה לא נקלטו. עדכן את המנהל.</Notice>}
+  </>);
 
   if (me.hold) return wrap(<>
     <PendingWrites uid={me.uid} />

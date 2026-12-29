@@ -18,13 +18,13 @@ test("blocking or deleting a promoted worker also takes away the admin access", 
   await w.page.goto("/admin");
   await expect(w.page.getByRole("tab", { name: "עובדים" })).toBeVisible();
   await adminLogin(a.page);
+  a.page.on("dialog", (d) => d.accept());
   await a.page.getByRole("button", { name: "חסום" }).click();
   await expect.poll(async () => (await getDocRest("config/admins"))!.uids).toEqual([owner]);
   expect((await getDocRest(`users/${uid}`))!.status).toBe("blocked");
   await expect(w.page.getByText("הגישה שלך נחסמה")).toBeVisible(); // the open panel closes by itself
   await promote();
   await expect(a.page.getByRole("button", { name: "הסר ממנהלים" })).toBeVisible();
-  a.page.on("dialog", (d) => d.accept());
   await a.page.getByRole("button", { name: "מחק", exact: true }).click();
   await expect.poll(async () => (await getDocRest("config/admins"))!.uids).toEqual([owner]);
   expect(await getDocRest(`users/${uid}`)).toBeNull();
