@@ -66,6 +66,8 @@ export interface UserDoc {
   allowedShelves?: string[];
   /** promoted to admin. Only tells the worker's open app to look at config/admins, which is what gives the access. */
   admin?: boolean;
+  /** uid of the admin who blocked them; one the owner blocked can be unblocked or deleted only by the owner (rules) */
+  blockedBy?: string;
 }
 
 /**

@@ -24,6 +24,7 @@ test.describe("worker join and approval", () => {
     await seedBase();
     const admin = await newUser(browser), w = await newUser(browser);
     await adminLogin(admin.page);
+    admin.page.on("dialog", (d) => d.accept());
     await workerJoin(w.page, "גדי");
     // pending: no counting UI at all
     await expect(w.page.getByRole("button", { name: "סרוק מיקום" })).toHaveCount(0);

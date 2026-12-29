@@ -31,6 +31,10 @@ All UI text is **Hebrew, RTL** (`<html dir="rtl" lang="he">`). Mobile-first, big
   worker's area; the flag only makes the open worker app look at `config/admins`, so the panel opens by itself, once the
   product being filled in is saved. A held worker cannot be promoted before the decision. Demoting removes both, and the
   open panel goes back to the worker screen. Counts always stay under the same uid.
+- **Blocking** (after a confirmation) keeps the saved counts, frees the worker's area and shelf, and removes admin access.
+  Counts the phone had not sent yet are refused by the server; the blocked screen warns about them. `blockedBy` records
+  who blocked: the owner's block can be lifted, or the user deleted, only by the owner. A new join request with the phone
+  number of a blocked worker is marked. Deleting is not blocking: the person can ask to join again.
 - **Owner's product check**: "זיהוי מוצר" in the panel's header (`ProductScan`, owner only) opens the camera and shows
   which product a barcode is. Nothing is counted; an unknown barcode can be linked to an existing catalog מקט
   (`barcodeAliases`), never to a new one, and such a link can be changed or cancelled (barcodes of the Excel cannot).

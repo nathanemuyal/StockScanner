@@ -82,6 +82,8 @@ export async function resolveHold(a: AlertRow, countAction: "keep" | "delete", w
         // an approved shelf does not stop this worker again; a deleted one is checked from the start
         allowedShelves: countAction === "keep" ? arrayUnion(a.location) : arrayRemove(a.location),
         ...(block ? { status: "blocked", areaId: null } : {}),
+        // who blocked them first stays: the owner's block is not taken over
+        ...(block && user.status !== "blocked" ? { blockedBy: auth.currentUser?.uid ?? "" } : {}),
       });
     }
     if (areaRef && area?.exists() && area.data().assignedUid === a.uid) tx.update(areaRef, { assignedUid: null });
