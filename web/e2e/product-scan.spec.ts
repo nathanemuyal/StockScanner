@@ -1,13 +1,13 @@
 import { expect, test, type Page } from "@playwright/test";
 import bwipjs from "bwip-js";
-import { adminLogin, countsByLoc, createAuthUser, listDocsRest, newUser, PRODUCTS, seedBase, seedCatalog, setDocRest } from "./helpers";
+import { adminLogin, countsByLoc, createAuthUser, getDocRest, listDocsRest, newUser, PRODUCTS, seedBase, seedCatalog, setDocRest } from "./helpers";
 
 const type = async (page: Page, code: string) => {
   await page.getByPlaceholder("קוד", { exact: true }).fill(code);
   await page.getByRole("button", { name: "אישור" }).click();
 };
 
-test("the owner scans a barcode and sees the product; nothing is saved", async ({ browser }) => {
+test("the owner scans a barcode and sees the product, and can link an unknown one; nothing is counted", async ({ browser }) => {
   const owner = await seedBase();
   await seedCatalog([...PRODUCTS, { sku: "2001", barcode: "7290019629528", description: "מוצר מהתמונה", location: "B-7" }]);
   const { ctx, page } = await newUser(browser);
@@ -35,6 +35,24 @@ test("the owner scans a barcode and sees the product; nothing is saved", async (
   await box.getByRole("button", { name: "סרוק עוד" }).click();
   await type(page, "999999");
   await expect(box.getByText("הברקוד לא נמצא בקטלוג")).toBeVisible();
+  // the owner ties it to a catalog מקט on the spot; there is no way to make a new one
+  await box.getByRole("button", { name: "שייך למקט קיים" }).click();
+  await box.getByPlaceholder("חיפוש לפי מקט / תיאור").fill("9001");
+  await expect(box.getByRole("button", { name: /9001/ })).toHaveCount(0);
+  await box.getByPlaceholder("חיפוש לפי מקט / תיאור").fill("1002");
+  page.once("dialog", (d) => d.dismiss());
+  await box.getByRole("button", { name: "גבינה לבנה · 1002" }).click();
+  expect(await getDocRest("barcodeAliases/999999")).toBeNull(); // not confirmed: nothing saved
+  page.once("dialog", (d) => d.accept());
+  await page.screenshot({ path: "test-results/link.png" });
+  await box.getByRole("button", { name: "גבינה לבנה · 1002" }).click();
+  await expect(box.getByText("הברקוד שויך למוצר")).toBeVisible();
+  await expect(box.getByRole("heading", { name: "גבינה לבנה" })).toBeVisible();
+  await expect.poll(async () => (await getDocRest("barcodeAliases/999999"))?.sku).toBe("1002");
+  await box.getByRole("button", { name: "סרוק עוד" }).click();
+  await type(page, "999999"); // known from now on
+  await expect(box.getByRole("heading", { name: "גבינה לבנה" })).toBeVisible();
+  await expect(box.getByText("הברקוד שויך למוצר")).toHaveCount(0);
   await box.getByRole("button", { name: "סגור" }).click();
   await expect(box).toHaveCount(0);
   expect(await countsByLoc()).toEqual([]);
