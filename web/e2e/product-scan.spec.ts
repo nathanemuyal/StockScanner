@@ -26,6 +26,8 @@ test("the owner scans a barcode and sees the product, and can link an unknown on
   await expect(box.getByRole("heading", { name: "מוצר מהתמונה" })).toBeVisible();
   await expect(box.getByText("2001")).toBeVisible();
   await page.screenshot({ path: "test-results/product-scan.png" });
+  // the page behind the window is covered (unlike behind an alert)
+  expect(await page.evaluate(() => !!document.elementFromPoint(10, 10)?.closest(".popup-backdrop"))).toBe(true);
 
   // linked after the catalog was loaded
   await setDocRest("barcodeAliases/5550001", { barcode: "5550001", sku: "0003" });
