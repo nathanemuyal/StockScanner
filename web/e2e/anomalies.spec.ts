@@ -47,6 +47,12 @@ test("the 11th מקט alerts the admin once and the worker goes on; the admin cl
   await adminTab(admin.page, "התקדמות");
   await expect(admin.page.getByPlaceholder(/^חיפוש: מקט/)).toBeVisible();
   await expect(popup).toBeVisible();
+  // it does not cover the buttons of the camera screen (a phone: both are at the bottom)
+  await admin.page.setViewportSize({ width: 375, height: 700 });
+  await admin.page.getByRole("button", { name: "זיהוי מוצר" }).click();
+  await admin.page.locator(".w-scanner").getByRole("button", { name: "סגור" }).click({ timeout: 5000 });
+  await expect(admin.page.locator(".w-scanner")).toHaveCount(0);
+  await admin.page.setViewportSize({ width: 1280, height: 720 });
   await pick(admin.page, "ראיתי, סגור התראה");
   await expect(popup).toHaveCount(0);
 
