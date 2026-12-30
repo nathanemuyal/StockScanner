@@ -110,10 +110,14 @@ extraProducts/{sku}      { sku, barcode, description, location, extra, barcodes?
 - `quantity` is always the total units: units → quantity; packages → packageContent*packageCount;
   mixed → packageContent*packageCount + looseUnits.
 
+- Name suggestion: in the quantity form a worker can suggest a better product name (`counts.nameNote` + `nameNoteBy`), behind its own button and a second confirmation. It is a
+  remark only: shown live in the progress tab and in the "הערה" column of the export; the catalog is never changed.
+  Deploy the rules before the site: old rules refuse a count carrying it.
+
 ## Excel (parity with the Android app — spec at the top of `lib/excel.ts`)
 Import: first sheet `מקט`, `ברקוד` required (`תאור`, `מיקום` optional); optional 2nd sheet "ברקודים כפולים"
 (`מקט`, `ברקוד`, `תפקיד`, `תכולה`). Export (admin ExportTab) downloads two files:
-`<date>_<base>_original_locations_quantities.xlsx` (Sheet1 detail + "סיכום" identical to Android, plus web-only
+`<date>_<base>_original_locations_quantities.xlsx` (Sheet1 detail + "סיכום" identical to Android apart from the last column "הערה", plus web-only
 "לפי מיקום" and "לא מוכרים") and `<date>_<base>_original_multiple_barcodes.xlsx`. Only counted rows are written.
 
 ## Areas

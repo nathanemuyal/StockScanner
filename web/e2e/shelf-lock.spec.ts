@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import {
-  adminLogin, adminTab, attachPhoto, countsByLoc, enterBarcode, getDocRest, listDocsRest, newUser, PRODUCTS, readyWorker, saveUnits, seedBase,
+  adminLogin, adminTab, attachPhoto, countsByLoc, enterBarcode, getDocRest, listDocsRest, newUser, PRODUCTS, readyWorker, saveUnits, suggestName, seedBase,
   setLocation,
 } from "./helpers";
 
@@ -44,6 +44,7 @@ test("a worker back on a finished shelf (its QR) replaces the count instead of a
   await readyWorker(page, "אבי", null);
   await setLocation(page, "A-1");
   await enterBarcode(page, PRODUCTS[0].barcode);
+  await suggestName(page, "שם טוב יותר");
   await saveUnits(page, "4");
   // the state a QR scan of the finished shelf leaves (a test browser has no real camera)
   await page.evaluate(() => {
@@ -58,6 +59,7 @@ test("a worker back on a finished shelf (its QR) replaces the count instead of a
   }
   await expect(page.getByText("נספרו בביקור הזה (1)")).toBeVisible();
   await expect.poll(async () => (await countsByLoc()).map((c) => c.quantity)).toEqual([5]);
+  expect((await countsByLoc())[0].nameNote).toBe("שם טוב יותר"); // hidden on the way back, but not lost
   await ctx.close();
 });
 

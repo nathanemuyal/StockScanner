@@ -18,7 +18,8 @@ interface Props {
   existing?: CountDoc;
   /** back at a finished location: the quantity replaces the earlier count, which is not shown */
   recount?: boolean;
-  onSave: (q: CountQuantity) => Promise<void>;
+  /** nameNote: the worker's suggestion for a better product name, "" = none */
+  onSave: (q: CountQuantity, nameNote: string) => Promise<void>;
   onCancel: () => void;
   /** Back to the camera: the scan was not the product in hand. */
   onRescan?: () => void;
@@ -90,16 +91,69 @@ export function useQuantity(ini: QuantityInit, onChange?: () => void) {
   return { fields, read };
 }
 
+/**
+ * A suggestion for a better product name, behind its own button and a second "are you sure" step that shows both names:
+ * it is meant for a name that is really wrong, not for every product. Only an approved one is saved with the count.
+ */
+function NameSuggestion({ current, note, onNote, onPending }: {
+  current: string; note: string; onNote: (s: string) => void; onPending: (pending: boolean) => void;
+}) {
+  const [step, setStep] = useState<"" | "edit" | "confirm">("");
+  const [draft, setDraft] = useState("");
+  const go = (s: typeof step) => { setStep(s); onPending(s !== ""); };
+  const text = draft.trim();
+
+  if (step === "edit") return (
+    <div className="card" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+      <b>המלצה לשינוי שם המוצר</b>
+      <small>השם היום: <b>{current}</b></small>
+      <label>השם שאתה ממליץ
+        <input maxLength={200} value={draft} onChange={(e) => setDraft(e.target.value)} autoFocus />
+      </label>
+      <div className="w-row">
+        <Button disabled={!text || text === current.trim()} onClick={() => go("confirm")}>המשך לאישור</Button>
+        <Button variant="secondary" onClick={() => go("")}>בטל המלצה</Button>
+      </div>
+    </div>
+  );
+  if (step === "confirm") return (
+    <Notice kind="warning">
+      <b>רגע, בטוח שצריך לשנות את השם?</b>
+      <div>השם היום: <b>{current}</b></div>
+      <div>השם שהמלצת: <b>{text}</b></div>
+      <small>בדוק שוב מול מה שמודפס על המוצר. ההמלצה תישלח למנהל עם השם שלך.</small>
+      <div className="w-row" style={{ marginTop: 8 }}>
+        <Button onClick={() => { onNote(text); go(""); }}>כן, אני בטוח</Button>
+        <Button variant="secondary" onClick={() => go("edit")}>חזור לתיקון</Button>
+        <Button variant="secondary" onClick={() => go("")}>בטל המלצה</Button>
+      </div>
+    </Notice>
+  );
+  if (note) return (
+    <Notice kind="info">
+      ✏️ המלצה לשינוי שם: <b>{note}</b>
+      <div className="w-row" style={{ marginTop: 8 }}>
+        <Button variant="secondary" onClick={() => { setDraft(note); go("edit"); }}>שנה המלצה</Button>
+        <Button variant="secondary" onClick={() => onNote("")}>הסר המלצה</Button>
+      </div>
+    </Notice>
+  );
+  return <Button variant="secondary" onClick={() => { setDraft(""); go("edit"); }}>✏️ המלץ על שינוי שם</Button>;
+}
+
 export default function QuantityForm({ product, location, barcode, info, existing, recount, onSave, onCancel, onRescan }: Props) {
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState(existing?.nameNote ?? "");
+  const [notePending, setNotePending] = useState(false); // a suggestion was started and neither approved nor cancelled
   const { fields, read } = useQuantity(initial(existing, info), () => setErr(null));
 
   const save = async () => {
     const q = read();
     if (typeof q === "string") return setErr(q);
+    if (notePending) return setErr("התחלת המלצה לשינוי שם: יש לאשר או לבטל אותה לפני השמירה");
     setBusy(true);
-    try { await onSave(q); } catch { setErr("השמירה נכשלה"); setBusy(false); }
+    try { await onSave(q, note); } catch { setErr("השמירה נכשלה"); setBusy(false); }
   };
 
   return (
@@ -111,6 +165,8 @@ export default function QuantityForm({ product, location, barcode, info, existin
       {recount && <Notice kind="info">אם המוצר כבר נספר כאן, הכמות הזאת תחליף את הקודמת.</Notice>}
       {existing && <Notice kind="info">כבר נספר: {existing.quantity} (ע"י {existing.userName}). השמירה תחליף את הכמות.</Notice>}
       {fields}
+      <NameSuggestion current={product.description || product.sku} note={note} onNote={setNote}
+        onPending={(p) => { setNotePending(p); setErr(null); }} />
       {err && <Notice kind="error">{err}</Notice>}
       <div className="w-row">
         <Button disabled={busy} onClick={save}>שמור והמשך</Button>

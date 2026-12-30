@@ -47,8 +47,10 @@ describe("locations file (ExcelWriterRoundTripTest)", () => {
       count({ sku: "0001234", barcode: "007", location: "A-01", quantity: 36, quantityType: "אריזות", packageContent: 12, packageCount: 3 }, 1),
     ]);
     const rows = sheetRows(buf, "Sheet1");
-    expect(rows[0]).toEqual(["מקט", "תאור", "ברקוד", "מיקום", "סוג כמות", "תכולת אריזה", "כמות אריזות", "יחידות בודדות", "כמות יחידות", "נספר בתאריך"]);
-    expect(rows[1]).toEqual(["0001234", "תיאור 0001234", "007", "A-01", "אריזות", "12", "3", "0", "36", "2026-09-09 14:05"]);
+    expect(rows[0]).toEqual(["מקט", "תאור", "ברקוד", "מיקום", "סוג כמות", "תכולת אריזה", "כמות אריזות", "יחידות בודדות", "כמות יחידות", "נספר בתאריך", "הערה"]);
+    expect(rows[1]).toEqual(["0001234", "תיאור 0001234", "007", "A-01", "אריזות", "12", "3", "0", "36", "2026-09-09 14:05", ""]);
+    const noted = count({ sku: "1", barcode: "1", location: "A-01", quantity: 1, nameNote: "שמן זית 1 ליטר", nameNoteBy: "רות" }, 1);
+    expect(sheetRows(buildLocationsQuantitiesWorkbook([noted]), "Sheet1")[1][10]).toBe("המלצה לשינוי שם: שמן זית 1 ליטר (רות)");
     expect(formatCountedAt(null)).toBe("");
   });
 

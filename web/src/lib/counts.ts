@@ -17,9 +17,16 @@ export const legacyCountId = (location: string, sku: string) => `${location}__${
 
 export type CountQuantity = Pick<CountDoc, "quantityType" | "packageContent" | "packageCount" | "looseUnits" | "quantity">;
 
+/** The name suggestion as stored on a count; none = no fields (Firestore refuses undefined). `kept` = the row's earlier one. */
+export function nameNoteFields(note: string, by: string, kept?: Pick<CountDoc, "nameNote" | "nameNoteBy">): Pick<CountDoc, "nameNote" | "nameNoteBy"> {
+  const text = note.trim();
+  if (!text) return {};
+  return { nameNote: text, nameNoteBy: text === kept?.nameNote ? kept.nameNoteBy ?? by : by };
+}
+
 /** Single shared builder of the doc every writer (worker, admin unknown-item, admin edit) stores. */
 export function buildCountData(
-  row: { sku: string; barcode: string; description: string; location: string; areaId: string | null; uid: string; userName: string },
+  row: { sku: string; barcode: string; description: string; location: string; areaId: string | null; uid: string; userName: string } & Pick<CountDoc, "nameNote" | "nameNoteBy">,
   q: CountQuantity,
   createdAt?: CountDoc["createdAt"],
 ) {
