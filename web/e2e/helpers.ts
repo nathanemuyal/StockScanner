@@ -13,12 +13,13 @@ export const JOIN_TOKEN = "e2etoken";
 export const hasFeature = (file: string, re: RegExp) => re.test(readFileSync(file, "utf8"));
 
 // ---- Firestore REST (header "Bearer owner" bypasses the rules in the emulator) ----
-type V = null | boolean | number | string | V[] | { [k: string]: V };
+type V = null | boolean | number | string | Date | V[] | { [k: string]: V };
 function enc(v: V): unknown {
   if (v === null) return { nullValue: null };
   if (typeof v === "boolean") return { booleanValue: v };
   if (typeof v === "number") return Number.isInteger(v) ? { integerValue: String(v) } : { doubleValue: v };
   if (typeof v === "string") return { stringValue: v };
+  if (v instanceof Date) return { timestampValue: v.toISOString() };
   if (Array.isArray(v)) return { arrayValue: { values: v.map(enc) } };
   return { mapValue: { fields: Object.fromEntries(Object.entries(v).map(([k, x]) => [k, enc(x)])) } };
 }

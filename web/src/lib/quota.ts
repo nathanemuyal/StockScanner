@@ -18,4 +18,5 @@ export const isQuotaError = (e: unknown): boolean => {
 export const QUOTA_MSG = "נגמרה המכסה היומית של השרת. היא מתחדשת בסביבות 10:00 בבוקר";
 
 /** What to tell the user about a failed action. */
-export const errorText = (e: unknown): string => (isQuotaError(e) ? `${QUOTA_MSG}. נסה שוב אחר כך.` : (e as Error).message);
+export const errorText = (e: unknown): string => (isQuotaError(e) ? `${QUOTA_MSG}. נסה שוב אחר כך.`
+  : (e as { code?: string }).code === "unavailable" ? "אין תשובה מהשרת. בדוק את החיבור ונסה שוב." : (e as Error).message);
