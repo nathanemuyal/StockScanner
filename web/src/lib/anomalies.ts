@@ -1,10 +1,10 @@
 import type { CountDoc } from "../types";
 
-/** More different מקטים than this by one worker on one shelf: the worker is stopped until an admin decides. */
+/** More different מקטים than this by one worker on one shelf alerts the admin. No alert ever stops the worker. */
 export const SHELF_MAX_SKUS = 10;
 /** A shelf with more מקטים than this is "loaded"... */
 export const LOADED_SKUS = 7;
-/** ...and more than this many loaded shelves in a row by one worker alerts the admin (without stopping the worker). */
+/** ...and more than this many loaded shelves in a row by one worker alerts the admin. */
 export const LOADED_IN_ROW = 3;
 
 type Row = Pick<CountDoc, "location" | "sku" | "createdAt" | "updatedAt">;
@@ -41,14 +41,14 @@ export function longestStreak(shelves: Shelf[]): number {
 export interface SaveCheck {
   /** מקטים the worker has on the shelf, the one being saved included */
   skus: number;
-  /** stop the worker and call the admin */
-  hold: boolean;
+  /** this save took the shelf over the limit: tell the admin */
+  over: boolean;
   /** the loaded shelves in a row (this one first) when the admin should hear about them, else null */
   streak: Shelf[] | null;
 }
 
-/** What saving `sku` on `location` means, given everything this worker counted before it. `allowed` = shelves an admin approved. */
-export function checkSave(mine: Row[], location: string, sku: string, allowed: string[] = [], now = Date.now()): SaveCheck {
+/** What saving `sku` on `location` means, given everything this worker counted before it. */
+export function checkSave(mine: Row[], location: string, sku: string, now = Date.now()): SaveCheck {
   const here = new Set(mine.filter((c) => c.location === location).map((c) => c.sku));
   const before = here.size;
   here.add(sku);
@@ -58,8 +58,11 @@ export function checkSave(mine: Row[], location: string, sku: string, allowed: s
     const run = loadedStreak([{ location, skus, last: now }, ...shelvesInOrder(mine).filter((s) => s.location !== location)]);
     if (run.length > LOADED_IN_ROW) streak = run;
   }
-  return { skus, hold: skus > SHELF_MAX_SKUS && !allowed.includes(location), streak };
+  return { skus, over: before <= SHELF_MAX_SKUS && skus > SHELF_MAX_SKUS, streak };
 }
+
+/** One alert a day per worker and shelf. */
+export const shelfAlertId = (uid: string, location: string, day: string): string => `shelf_${uid}_${day}_${location}`.replace(/\//g, "_");
 
 /** One alert per LOADED_IN_ROW + 1 loaded shelves of the same run (the 4th, the 8th, ...), not one for every further shelf. */
 export function streakAlertId(uid: string, streak: Shelf[], day: string): string {

@@ -69,9 +69,9 @@ export interface UserDoc {
   joinToken: string;
   createdAt?: Timestamp | null;
   lastSeen?: Timestamp | null;
-  /** stopped after too many מקטים on one shelf, until an admin decides (set by the worker's app, cleared by an admin) */
+  /** left by an older version, which stopped the worker on a full shelf. Ignored; removed when the alert is closed. */
   hold?: { alertId: string; location: string; at?: Timestamp | null } | null;
-  /** shelves an admin approved although they have many מקטים: they do not stop the worker again */
+  /** same older version: ignored */
   allowedShelves?: string[];
   /** promoted to admin. Only tells the worker's open app to look at config/admins, which is what gives the access. */
   admin?: boolean;

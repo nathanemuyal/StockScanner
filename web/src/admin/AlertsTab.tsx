@@ -7,7 +7,7 @@ import { fmtTime } from "./logic";
 
 const SHOW = 100;
 
-/** Everything unusual in one place: what waits for a decision, loaded shelves now, figures per worker, past alerts. */
+/** Everything unusual in one place: open alerts, loaded shelves now, figures per worker, past alerts. */
 export default function AlertsTab() {
   const open = useOpenAlerts(), history = useAlertHistory(), counts = useCounts();
   const [q, setQ] = useState("");
@@ -26,13 +26,13 @@ export default function AlertsTab() {
   return (
     <>
       <div className="stats">
-        <div className="card stat"><b>{open.filter((a) => a.type === "shelf").length}</b>עובדים ממתינים להחלטה</div>
+        <div className="card stat"><b>{open.filter((a) => a.type === "shelf").length}</b>התראות מדף פתוחות</div>
         <div className="card stat"><b>{open.filter((a) => a.type === "streak").length}</b>התראות רצף פתוחות</div>
         <div className="card stat"><b>{loaded.length}</b>מדפים מעל {LOADED_SKUS} מקטים</div>
         <div className="card stat"><b>{loaded.filter((s) => s.skus > SHELF_MAX_SKUS).length}</b>מדפים מעל {SHELF_MAX_SKUS} מקטים</div>
       </div>
       <p className="muted" style={{ margin: 0 }}>
-        עובד שסופר יותר מ-{SHELF_MAX_SKUS} מקטים במדף אחד נעצר עד להחלטה שלך. יותר מ-{LOADED_IN_ROW} מדפים ברצף עם יותר מ-{LOADED_SKUS} מקטים: התראה בלבד.
+        עובד שסופר יותר מ-{SHELF_MAX_SKUS} מקטים במדף אחד, או יותר מ-{LOADED_IN_ROW} מדפים ברצף עם יותר מ-{LOADED_SKUS} מקטים: נשלחת התראה, והעובד ממשיך לעבוד.
       </p>
       {open.map((a) => <AlertCard key={a.id} alert={a} />)}
       {!open.length && <div className="empty">אין התראות פתוחות.</div>}
@@ -58,7 +58,7 @@ export default function AlertsTab() {
 
 function Past({ a }: { a: AlertRow }) {
   const decision = a.type === "streak" ? "נצפתה"
-    : `הספירה ${a.countAction === "delete" ? "נמחקה" : "נשארה"}, העובד ${a.workerAction === "block" ? "נחסם" : "שוחרר"}`;
+    : `הספירה ${a.countAction === "delete" ? "נמחקה" : "נשארה"}${a.workerAction === "block" ? ", העובד נחסם" : ""}`;
   return (
     <div style={{ borderTop: "1px solid var(--border)", paddingTop: 8 }}>
       <b>{a.userName}</b> · <b dir="ltr">{a.location}</b> · {a.type === "streak" ? `${a.inRow} מדפים עמוסים ברצף` : `${a.skus} מקטים במדף`}<br />

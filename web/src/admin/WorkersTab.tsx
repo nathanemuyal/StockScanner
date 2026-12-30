@@ -106,7 +106,6 @@ export default function WorkersTab() {
           <div className="muted">
             <a href={`tel:${u.phone}`}>{u.phone}</a> · נראה: {fmtTime(u.lastSeen)} · ספירות: {totals[u.uid] ?? "…"}
           </div>
-          {u.hold && <Notice kind="warning">✋ נעצר במדף <b dir="ltr">{u.hold.location}</b> וממתין להחלטה בלשונית "חריגים".{isOwner && !isAdminUid(u) && " אפשר להפוך אותו למנהל רק אחרי ההחלטה."}</Notice>}
           {blockedPhone(u) && <Notice kind="error">מספר הטלפון הזה שייך לעובד חסום. בדוק לפני שאתה מאשר.</Notice>}
           {ownerBlocked(u) && <div className="muted">נחסם על ידי המנהל הראשי. רק הוא יכול לבטל את החסימה.</div>}
           <div className="row">
@@ -124,7 +123,7 @@ export default function WorkersTab() {
             {u.status === "blocked" && !ownerBlocked(u) && <Button className="sm" variant="secondary" onClick={() => setStatus(u, "approved")}>בטל חסימה</Button>}
             {isOwner && u.uid !== owner && (isAdminUid(u)
               ? <Button className="sm" variant="secondary" onClick={() => removeAdmin(u)}>הסר ממנהלים</Button>
-              : u.status === "approved" && !u.hold && <Button className="sm" variant="secondary" onClick={() => makeAdmin(u)}>הפוך למנהל</Button>)}
+              : u.status === "approved" && <Button className="sm" variant="secondary" onClick={() => makeAdmin(u)}>הפוך למנהל</Button>)}
             {canRemove(u) && <Button className="sm" variant="danger" onClick={() => remove(u)}>מחק</Button>}
           </div>
           {isOwner && <WorkerCounts user={u} total={totals[u.uid]} />}

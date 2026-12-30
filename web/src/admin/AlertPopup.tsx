@@ -9,7 +9,7 @@ export function AlertBadge() {
   return n > 0 ? <span className="badge alert-badge">{n}</span> : null;
 }
 
-/** Jumps over whatever tab the admin is on, one alert at a time, with a sound and a vibration for each new one. */
+/** In the corner over whatever tab the admin is on, one alert at a time; the page behind it stays usable. Comes with a sound and a vibration for each new one. */
 export default function AlertPopup() {
   const open = useOpenAlerts();
   const [later, setLater] = useState<string[]>([]); // put aside until the panel is opened again; still in the tracking tab
@@ -24,7 +24,7 @@ export default function AlertPopup() {
   if (!a) return null;
   return (
     <div className="popup-backdrop noprint">
-      <div role="alertdialog" aria-modal="true" aria-label="התראת חריגה" className="popup">
+      <div role="alertdialog" aria-label="התראת חריגה" className="popup">
         {waiting.length > 1 && <small className="popup-more">ועוד {waiting.length - 1} התראות</small>}
         <AlertCard key={a.id} alert={a} onLater={() => setLater([...later, a.id])} />
       </div>

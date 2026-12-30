@@ -57,7 +57,7 @@ areas/{areaId}     { name: string, locationPrefixes: string[], assignedUid: stri
                      createdAt }
 users/{uid}        { name, phone, status: "pending"|"approved"|"blocked",
                      areaId: string | null, joinToken, createdAt, lastSeen,
-                     hold?: { alertId, location, at }, allowedShelves?: string[] }
+                     hold?, allowedShelves? }   // left by an older version, ignored
 alerts/{id}        { type: "shelf"|"streak", uid, userName, location, skus, shelves?, inRow?, status: "open"|"done",
                      createdAt, resolvedAt?, resolvedBy?, countAction?, workerAction?, deleted? }   // see "Unusual shelves"
 counts/{countId}   { sku, barcode, description, location, areaId, uid, userName,
@@ -156,17 +156,16 @@ Import: first sheet `מקט`, `ברקוד` required (`תאור`, `מיקום` op
 ## Unusual shelves (alerts)
 - Limits in `lib/anomalies.ts`. Checked on the worker's phone at each save (`Counting` with `watchShelves`); the admin's own
   counting is not checked. No Cloud Functions, so nothing is sent when the admin panel is closed: the alert waits.
-- **More than 10 מקטים** by one worker on one shelf: the count is saved, then `alerts/{id}` (`type: "shelf"`) and
-  `users/{uid}.hold = { alertId, location, at }` are written together. The worker sees only "wait for the admin"; rules
-  refuse their counts and unknown items while `hold` is set, and only an admin can clear it. No extra reads: the user doc
-  is already listened to and already read by the `counts` rule. A count still queued offline on another tab is refused too.
+- **No alert stops a worker** (the owner's decision: a stop held up the work, and with the quota used up no admin could
+  release it). Do not bring back `users/{uid}.hold`; the rules refuse it and nothing reads it.
+- **More than 10 מקטים** by one worker on one shelf: the count is saved, then `alerts/shelf_{uid}_{day}_{location}`
+  (`type: "shelf"`). Fixed id, so one alert a day per worker and shelf.
 - **More than 3 shelves in a row with more than 7 מקטים each**: `type: "streak"`, information only. Deterministic id, so
   one run alerts at its 4th, 8th, ... shelf.
-- Admin: `AlertPopup` over every tab (sound + vibration), tab "חריגים" (open alerts, loaded shelves, figures per worker,
-  history). `resolveHold` is one transaction: keep/delete the shelf's count and release/block the worker. Keep adds the
-  shelf to `users/{uid}.allowedShelves` (not stopped there again); deleted rows are recorded on the alert.
+- Admin: `AlertPopup` in the corner of every tab, the page stays usable (sound + vibration), tab "חריגים" (open alerts,
+  loaded shelves, figures per worker, history). An alert is closed with "ראיתי", or by deleting the shelf's count; deleted
+  rows are recorded on the alert. Blocking a worker is done in the workers tab.
 - The count reset clears alerts, holds and allowed shelves.
-- Deploy `firestore.rules` together with the site: with old rules the alert and the hold are refused (counts are still saved).
 
 ## Security rules (summary — `web/firestore.rules`)
 - `isAdmin()` = uid in `config/admins.uids`. `config/admins` write: only `owner` (who must stay in

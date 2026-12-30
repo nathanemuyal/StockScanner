@@ -265,8 +265,8 @@ export default function Counting({ me, area, onRelease, canDefine, lockFinished,
     if (watchShelves) {
       // both listeners: right after opening the app one of them may still be loading
       const mine = [...myCounts, ...counts.filter((c) => c.uid === me.uid)];
-      const check = checkSave(mine, location, product.sku, me.allowedShelves);
-      if (check.hold || check.streak) reportAnomalies(me, location, check).catch(() => setMsg("שליחת ההתראה למנהל נכשלה"));
+      const check = checkSave(mine, location, product.sku);
+      if (check.over || check.streak) void reportAnomalies(me, location, check);
     }
     setProduct(null);
     setText("");
