@@ -15,6 +15,7 @@ import LookupTab from "./LookupTab";
 import ExportTab from "./ExportTab";
 import CountTab from "./CountTab";
 import { QUOTA_MSG, isQuotaError } from "../lib/quota";
+import { AutoBackup } from "./BackupSection";
 import UnknownTab, { UnknownBadge } from "./UnknownTab";
 import AdminsTab from "./AdminsTab";
 import AlertsTab from "./AlertsTab";
@@ -145,6 +146,7 @@ export default function AdminApp() {
       </nav>
 
       <AlertPopup />
+      {isOwner && <AutoBackup />}
       <div className="admin-body"><Active /></div>
 
       {/* phone: fixed bottom bar with the main options, the rest under "more" */}

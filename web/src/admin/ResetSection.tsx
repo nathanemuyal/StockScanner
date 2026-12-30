@@ -1,9 +1,11 @@
 import { useEffect, useState } from "react";
 import { EmailAuthProvider, reauthenticateWithCredential } from "firebase/auth";
 import {
-  addDoc, collection, deleteField, doc, setDoc, getCountFromServer, getDocs, onSnapshot, serverTimestamp, writeBatch, type WriteBatch,
+  addDoc, collection, deleteField, doc, setDoc, getCountFromServer, getDocsFromServer, onSnapshot, serverTimestamp, writeBatch, type WriteBatch,
 } from "firebase/firestore";
 import { auth, db } from "../firebase";
+import { downloadBackup } from "../lib/backup";
+import { errorText } from "../lib/quota";
 import Button from "../ui/Button";
 import { Notice } from "../ui/Notice";
 import { downloadExportFiles } from "./ExportTab";
@@ -58,8 +60,8 @@ export default function ResetSection() {
         return;
       }
       setPw(""); // never keep the password
-      if (backup) await downloadExportFiles();
-      const [cSnap, uSnap, aSnap, users] = await Promise.all(["counts", "unknownItems", "alerts", "users"].map((c) => getDocs(collection(db, c))));
+      if (backup) { await downloadBackup(); await downloadExportFiles(); } // either one fails: nothing is deleted
+      const [cSnap, uSnap, aSnap, users] = await Promise.all(["counts", "unknownItems", "alerts", "users"].map((c) => getDocsFromServer(collection(db, c))));
       const ops: ((b: WriteBatch) => void)[] = [
         ...[...cSnap.docs, ...uSnap.docs].map((d) => (b: WriteBatch) => { b.delete(d.ref); }),
         // the alerts and what was decided on them are about the counts being wiped; workers waiting on one are let go,
@@ -82,7 +84,7 @@ export default function ResetSection() {
       setOpen(false);
       await refreshTotals();
     } catch (e) {
-      setErr("האיפוס נכשל: " + (e as Error).message);
+      setErr("האיפוס נכשל: " + errorText(e));
     }
     setBusy(false);
     setProgress(null);

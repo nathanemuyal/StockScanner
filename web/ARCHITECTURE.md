@@ -211,10 +211,16 @@ web/
 Local dev: `npm run dev` with `VITE_USE_EMULATOR=1` + `npx firebase emulators:start`
 (auth + firestore, project id `demo-stockscanner`), so everything runs without a real project.
 
+## Full backup (owner only, export tab)
+`lib/backup.ts`: one JSON file with counts, unknown items (photos included), aliases, manual מקטים, areas and users (no join
+token). By hand, before a reset, and once a day by itself while the panel is open on a computer (`AutoBackup`). The free
+plan has no server backups. Always `getDocsFromServer`: a failure is shown, never a partial file; the Excel export too.
+Restore writes only what the server does not have, in transactions; users are not restored. The catalog is the owner's Excel.
+
 ## Count reset (owner only)
 `ExportTab` ends with a danger section (`ResetSection`) shown only to `config/admins.owner`. Flow: re-type
 password -> `reauthenticateWithCredential` (wrong password = nothing happens; password is never stored) ->
-optional backup export -> audit doc `resets/{id}` {by, byEmail, at, counts, unknownItems} -> delete all
+optional full backup + export (a failure stops the reset) -> audit doc `resets/{id}` {by, byEmail, at, counts, unknownItems} -> delete all
 `counts` and `unknownItems` in batches of 400. Catalog, aliases, extraProducts, areas, users, settings stay.
 Rules: `resets` create requires `isOwner() && recentLogin()` (auth_time within 5 min) and `by == uid`;
 read admin; immutable. Workers' live listeners just see their rows vanish; a later save creates a new row.
