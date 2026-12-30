@@ -14,6 +14,7 @@ import ProgressTab from "./ProgressTab";
 import LookupTab from "./LookupTab";
 import ExportTab from "./ExportTab";
 import CountTab from "./CountTab";
+import { QUOTA_MSG, isQuotaError } from "../lib/quota";
 import UnknownTab, { UnknownBadge } from "./UnknownTab";
 import AdminsTab from "./AdminsTab";
 import AlertsTab from "./AlertsTab";
@@ -45,6 +46,9 @@ const wasAdmin = async (uid: string) => {
   const snap = await getDocFromCache(doc(db, "config", "admins")).catch(() => null);
   return !!snap?.data()?.uids?.includes(uid);
 };
+
+/** No answer from the server (no connection, or the day's quota is used up): not a refusal. */
+const noAnswer = (e: unknown) => (e as { code?: string }).code === "unavailable" || isQuotaError(e);
 
 type Gate = "loading" | "out" | "admin";
 
@@ -84,7 +88,7 @@ export default function AdminApp() {
         const uids: string[] = snap.exists() ? snap.data().uids ?? [] : [];
         if (uids.includes(u.uid)) { setMsg(""); return setGate("admin"); }
       } catch (e) { // not an admin: permission denied
-        if ((e as { code?: string }).code === "unavailable" && await wasAdmin(u.uid)) { setMsg(""); return setGate("admin"); }
+        if (noAnswer(e) && await wasAdmin(u.uid)) { setMsg(""); return setGate("admin"); }
       }
       return setGate("out");
     }
@@ -100,13 +104,14 @@ export default function AdminApp() {
         reason = "";
         break;
       } catch (e) {
+        if (isQuotaError(e)) { reason = "quota"; break; }
         reason = (e as { code?: string }).code ?? String(e);
         await new Promise((r) => setTimeout(r, 700));
       }
     }
-    if (reason === "unavailable") { // no connection is not a refusal: keep the login, open from what this device last saw
+    if (reason === "unavailable" || reason === "quota") { // no connection is not a refusal: keep the login, open from what this device last saw
       if (await wasAdmin(u.uid)) { setMsg(""); return setGate("admin"); }
-      setMsg("אין חיבור לאינטרנט. בדוק את החיבור ורענן.");
+      setMsg(reason === "quota" ? QUOTA_MSG : "אין חיבור לאינטרנט. בדוק את החיבור ורענן.");
       return setGate("out");
     }
     setMsg(reason ? `אין הרשאת מנהל (${reason})` : "אין הרשאת מנהל");

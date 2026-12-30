@@ -13,6 +13,7 @@ import { Notice, Toast } from "../ui/Notice";
 import Scanner from "./Scanner";
 import QuantityForm, { useQuantity } from "./QuantityForm";
 import { buildCountData, countId, legacyCountId, nameNoteFields, type CountQuantity } from "../lib/counts";
+import { QUOTA_MSG } from "../lib/quota";
 import { TYPE_UNITS } from "../lib/quantity";
 import { LOCKED_LOCATION_MSG, finishedLocations, locationAccess, normLocation } from "./logic";
 import { useShelfLock } from "./shelfLock";
@@ -332,6 +333,7 @@ export default function Counting({ me, area, onRelease, canDefine, lockFinished,
       )}
       {location && lock.state.kind === "checking" && <Loading>בודק שהמדף פנוי…</Loading>}
       {location && lock.state.kind === "offline" && <Notice kind="warning">אין חיבור: אי אפשר לבדוק אם מישהו אחר סופר במדף הזה.</Notice>}
+      {location && lock.state.kind === "quota" && <Notice kind="warning">{QUOTA_MSG}. אפשר להמשיך לספור: הספירות נשמרות בטלפון ונשלחות כשהשרת חוזר. עד אז אי אפשר לבדוק אם מישהו אחר סופר במדף הזה.</Notice>}
       {notFound && !shelfBlocked && (location
         ? canDefine
           ? <DefineForm barcode={notFound} catalog={catalog} onDefine={defineAndCount} onCancel={() => setNotFound(null)}

@@ -3,15 +3,18 @@ import { arrayRemove, arrayUnion, collection, deleteField, doc, getDocs, onSnaps
 import { auth, db } from "../firebase";
 import Button from "../ui/Button";
 import { Notice } from "../ui/Notice";
+import { errorText } from "../lib/quota";
 import type { UserDoc, UserStatus } from "../types";
-import { useAreas, useCounts, useUsers } from "./hooks";
+import { useAreas, useCountTotals, useUsers } from "./hooks";
 import { fmtTime, sortUsers } from "./logic";
 import WorkerCounts from "./WorkerCounts";
 
 export default function WorkersTab() {
-  const users = useUsers(), areas = useAreas(), counts = useCounts();
+  const users = useUsers(), areas = useAreas();
+  // this is the tab the panel opens on: reading all the counts here cost thousands of reads a day
+  const totals = useCountTotals(users.map((u) => u.uid).sort());
   const [err, setErr] = useState("");
-  const run = async (f: () => Promise<unknown>) => { setErr(""); try { await f(); } catch (e) { setErr((e as Error).message); } };
+  const run = async (f: () => Promise<unknown>) => { setErr(""); try { await f(); } catch (e) { setErr(errorText(e)); } };
 
   // config/admins: only the owner may change it (rules), so only the owner sees the promote buttons.
   const [adminUids, setAdminUids] = useState<string[]>([]);
@@ -101,7 +104,7 @@ export default function WorkersTab() {
             <span className={`badge ${u.status}`}>{{ pending: "ממתין", approved: "מאושר", blocked: "חסום" }[u.status]}</span>
           </div>
           <div className="muted">
-            <a href={`tel:${u.phone}`}>{u.phone}</a> · נראה: {fmtTime(u.lastSeen)} · ספירות: {counts.filter((c) => c.uid === u.uid).length}
+            <a href={`tel:${u.phone}`}>{u.phone}</a> · נראה: {fmtTime(u.lastSeen)} · ספירות: {totals[u.uid] ?? "…"}
           </div>
           {u.hold && <Notice kind="warning">✋ נעצר במדף <b dir="ltr">{u.hold.location}</b> וממתין להחלטה בלשונית "חריגים".{isOwner && !isAdminUid(u) && " אפשר להפוך אותו למנהל רק אחרי ההחלטה."}</Notice>}
           {blockedPhone(u) && <Notice kind="error">מספר הטלפון הזה שייך לעובד חסום. בדוק לפני שאתה מאשר.</Notice>}
@@ -124,7 +127,7 @@ export default function WorkersTab() {
               : u.status === "approved" && !u.hold && <Button className="sm" variant="secondary" onClick={() => makeAdmin(u)}>הפוך למנהל</Button>)}
             {canRemove(u) && <Button className="sm" variant="danger" onClick={() => remove(u)}>מחק</Button>}
           </div>
-          {isOwner && <WorkerCounts user={u} counts={counts} />}
+          {isOwner && <WorkerCounts user={u} total={totals[u.uid]} />}
         </div>
       ))}
     </>

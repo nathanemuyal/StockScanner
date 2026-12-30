@@ -1,4 +1,4 @@
-import { collection, deleteDoc, doc, getDocs, getDoc, setDoc, getDocFromCache, getDocsFromCache, onSnapshot, query, where, writeBatch, serverTimestamp, type Query, type QueryDocumentSnapshot, type Timestamp } from "firebase/firestore";
+import { collection, deleteDoc, doc, getCountFromServer, getDocs, getDoc, setDoc, getDocFromCache, getDocsFromCache, getDocsFromServer, onSnapshot, query, where, writeBatch, serverTimestamp, type Query, type QueryDocumentSnapshot, Timestamp } from "firebase/firestore";
 import { db } from "../firebase";
 import type { ExtraProductDoc } from "../types";
 import { findCatalogCode } from "./codeMatch";
@@ -190,15 +190,52 @@ const newest = (docs: Map<string, QueryDocumentSnapshot>) => [...docs.values()]
   .map((d) => d.data().createdAt as Timestamp | null | undefined)
   .reduce<Timestamp | null>((m, t) => (typeof t?.toMillis === "function" && (!m || t.toMillis() > m.toMillis()) ? t : m), null);
 
-async function readOverlay(name: keyof typeof overlayDocs, onlyNew: boolean): Promise<QueryDocumentSnapshot[]> {
+/**
+ * Up to when the server's answer is known in full, per collection. Kept on the device for the next start. It must not be
+ * taken from the cached docs: one written on this device can be newer than a change of another admin not yet seen here.
+ */
+const readUpTo: Record<keyof typeof overlayDocs, Timestamp | null> = { barcodeAliases: null, extraProducts: null };
+const upToKey = (name: string) => `overlayReadUpTo:${name}`;
+function savedUpTo(name: string): Timestamp | null {
+  try { const x = JSON.parse(localStorage.getItem(upToKey(name)) ?? "null"); return x ? new Timestamp(x.s, x.n) : null; } catch { return null; }
+}
+
+/**
+ * All the admin additions of one kind. What this device already holds is not read from the server again: only docs
+ * changed since the last answer are, and then one count of the whole collection (one read) tells whether anything is
+ * missing or was deleted. If the numbers differ everything is read. Without an answer: what this device holds.
+ */
+async function readOverlay(name: keyof typeof overlayDocs, onlyNew: boolean): Promise<void> {
   const known = overlayDocs[name];
   const ref = collection(db, name);
-  const last = onlyNew ? newest(known) : null;
-  const q = last ? query(ref, where("createdAt", ">", last)) : ref;
-  const docs = await getDocs(q).catch(() => getDocsFromCache(q)).then((s) => s.docs, () => []);
-  if (!last) known.clear();
+  const changed = async (since: Timestamp) => (await getDocsFromServer(query(ref, where("createdAt", ">", since)))).docs;
+  const done = () => {
+    const t = readUpTo[name] = newest(known);
+    try { if (t) localStorage.setItem(upToKey(name), JSON.stringify({ s: t.seconds, n: t.nanoseconds })); } catch { /* storage unavailable */ }
+  };
+
+  const seen = readUpTo[name];
+  if (onlyNew && seen) {
+    try { for (const d of await changed(seen)) known.set(d.id, d); done(); } catch { /* no answer: as before */ }
+    return;
+  }
+  let docs = (await getDocsFromCache(ref).then((s) => s.docs, () => [])) as QueryDocumentSnapshot[];
+  let answered = false;
+  try {
+    const since = docs.length ? savedUpTo(name) : null;
+    let complete = false;
+    if (since) {
+      const m = new Map(docs.map((d) => [d.id, d]));
+      for (const d of await changed(since)) m.set(d.id, d);
+      docs = [...m.values()];
+      complete = (await getCountFromServer(ref)).data().count === m.size;
+    }
+    if (!complete) docs = (await getDocsFromServer(ref)).docs;
+    answered = true;
+  } catch { /* no answer from the server */ }
+  known.clear();
   for (const d of docs) known.set(d.id, d);
-  return [...known.values()];
+  if (answered) done();
 }
 
 async function loadOverlay(onlyNew = false): Promise<{ aliases: [string, string][]; extras: Product[] }> {
@@ -265,7 +302,7 @@ export async function refreshCatalog(): Promise<Catalog> {
 export function watchAliases(onChange: (c: Catalog) => void): () => void {
   const known = overlayDocs.barcodeAliases;
   const ref = collection(db, "barcodeAliases");
-  const last = newest(known);
+  const last = readUpTo.barcodeAliases;
   return onSnapshot(last ? query(ref, where("createdAt", ">", last)) : ref, (s) => {
     // a write of this device not yet confirmed is already in its own catalog
     const docs = s.docChanges().filter((c) => c.type !== "removed" && !c.doc.metadata.hasPendingWrites).map((c) => c.doc);

@@ -4,14 +4,17 @@ import { db } from "../firebase";
 import Button from "../ui/Button";
 import { Notice } from "../ui/Notice";
 import type { UserDoc } from "../types";
+import { useWorkerCounts } from "./hooks";
 import { fmtTime, workerCountsFilter, type CountRow } from "./logic";
 
 const BATCH = 400;
 const SHOW = 50;
 
 /** Owner tool: delete what one worker counted - everything, one shelf, one product, or single rows. */
-export default function WorkerCounts({ user, counts }: { user: UserDoc; counts: CountRow[] }) {
-  const mine = useMemo(() => counts.filter((c) => c.uid === user.uid), [counts, user.uid]);
+export default function WorkerCounts({ user, total }: { user: UserDoc; total?: number }) {
+  const [open, setOpen] = useState(false); // the rows are read only when the owner opens the list
+  const loaded = useWorkerCounts(user.uid, open);
+  const mine = useMemo(() => loaded ?? [], [loaded]);
   const shelves = useMemo(() => [...new Set(mine.map((c) => c.location))].sort(), [mine]);
   const [shelf, setShelf] = useState("");
   const [product, setProduct] = useState("");
@@ -36,11 +39,11 @@ export default function WorkerCounts({ user, counts }: { user: UserDoc; counts: 
   const what = [shelf && `מדף ${shelf}`, product.trim() && `מוצר "${product.trim()}"`].filter(Boolean).join(", ") || "הכל";
 
   return (
-    <details>
-      <summary>ספירות של העובד ({mine.length})</summary>
+    <details onToggle={(e) => setOpen(e.currentTarget.open)}>
+      <summary>ספירות של העובד ({loaded?.length ?? total ?? "…"})</summary>
       <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 8 }}>
         {err && <Notice kind="error">{err}</Notice>}
-        {!mine.length ? <div className="empty">העובד עוד לא ספר.</div> : (
+        {!loaded ? <div className="muted">טוען…</div> : !mine.length ? <div className="empty">העובד עוד לא ספר.</div> : (
           <>
             <select value={shelf} onChange={(e) => setShelf(e.target.value)} aria-label="מדף">
               <option value="">כל המדפים</option>

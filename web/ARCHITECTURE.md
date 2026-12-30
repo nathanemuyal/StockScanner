@@ -100,6 +100,11 @@ extraProducts/{sku}      { sku, barcode, description, location, extra, barcodes?
   cache). Upload of a new Excel: write chunks with `version = old+1` under new ids (`v{version}_{idx}`, never over the
   chunks in use), then bump `config/settings.catalogVersion`/`catalogChunks`, then delete the old chunks. A load whose
   chunk count does not match `catalogChunks` is refused rather than counted against.
+- Reads (the free plan gives 50,000 a day; when they run out every transaction fails with "Quota exceeded" until about
+  10:00, `lib/quota.ts`). Never listen to the whole `counts` or `unknownItems` collection from the tab the panel opens on
+  or from something always on screen: the workers tab and the "לא מוכרים" badge use `getCountFromServer` (one read), a
+  worker's rows are read when their list is opened, handled unknown items when asked for. Aliases and manual מקטים are
+  kept on the device and only changes are read (`readOverlay`). The progress, lookup and alerts tabs still read all counts.
 - Secondary catalog (catalog tab, "קטלוג נוסף"): a second Excel that only fills gaps. `applyOverlay` takes from it the
   מקטים that are neither in the main Excel nor manual, marked `secondary: true` in memory. A barcode that already belongs
   to a מקט (main, manual or link, also in another spelling) is not taken. It is merged at load time, so replacing either
