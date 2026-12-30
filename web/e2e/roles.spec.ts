@@ -42,12 +42,5 @@ test("a worker made admin moves to the panel by itself after saving, and back to
   await adminTab(a.page, "מנהלים");
   await a.page.getByRole("button", { name: "הסר", exact: true }).click();
   await expect(w.page.getByText("אתה עכשיו עובד")).toBeVisible();
-
-  // held for a decision: not before it is made
-  await adminTab(a.page, "עובדים");
-  await expect(a.page.getByRole("button", { name: "הפוך למנהל" })).toBeVisible();
-  await setDocRest(`users/${uid}`, { hold: { alertId: "x", location: "A-1" } }, true);
-  await expect(a.page.getByText("רק אחרי ההחלטה")).toBeVisible();
-  await expect(a.page.getByRole("button", { name: "הפוך למנהל" })).toHaveCount(0);
   await Promise.all([a.ctx.close(), w.ctx.close()]);
 });

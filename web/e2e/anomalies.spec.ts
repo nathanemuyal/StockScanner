@@ -44,8 +44,8 @@ test("the 11th מקט alerts the admin once and the worker goes on; the admin cl
   expect((await getDocRest(`users/${uid}`))!.hold).toBeUndefined();
 
   // the page behind the alert stays usable
-  await adminTab(admin.page, "אזורים");
-  await expect(admin.page.getByPlaceholder("שם האזור")).toBeVisible();
+  await adminTab(admin.page, "התקדמות");
+  await expect(admin.page.getByPlaceholder(/^חיפוש: מקט/)).toBeVisible();
   await expect(popup).toBeVisible();
   await pick(admin.page, "ראיתי, סגור התראה");
   await expect(popup).toHaveCount(0);

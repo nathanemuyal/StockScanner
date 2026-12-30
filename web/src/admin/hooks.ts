@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
-import { collection, doc, getCountFromServer, onSnapshot, query, where } from "firebase/firestore";
+import { collection, doc, onSnapshot, query, where } from "firebase/firestore";
 import { db } from "../firebase";
+import { countDocs } from "../lib/quota";
 import type { Area, SettingsConfig, UserDoc } from "../types";
 import type { ShelfLock } from "../worker/shelfLock";
 import type { CountRow } from "./logic";
@@ -33,8 +34,8 @@ export function useCountTotals(uids: string[]): Record<string, number> {
   useEffect(() => {
     let live = true;
     for (const uid of key.split(",").filter(Boolean)) {
-      getCountFromServer(query(collection(db, "counts"), where("uid", "==", uid)))
-        .then((s) => { if (live) set((t) => ({ ...t, [uid]: s.data().count })); }, () => undefined);
+      countDocs(query(collection(db, "counts"), where("uid", "==", uid)))
+        .then((n) => { if (live && n !== null) set((t) => ({ ...t, [uid]: n })); });
     }
     return () => { live = false; };
   }, [key]);

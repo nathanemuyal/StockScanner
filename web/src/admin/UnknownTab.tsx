@@ -103,7 +103,7 @@ export default function UnknownTab() {
         <input type="checkbox" checked={showAll} onChange={(e) => setShowAll(e.target.checked)} /> הצג גם טופלו
       </label>
       {err && <Notice kind="error">{err}</Notice>}
-      {shown.length === 0 && <p className="muted">אין פריטים לא מוכרים.</p>}
+      {shown.length === 0 && <p className="muted">{loaded ? "אין פריטים לא מוכרים." : "טוען…"}</p>}
       {shown.map((r) => <ItemCard key={r.id} row={r} catalog={catalog} onError={setErr} />)}
     </div>
   );
