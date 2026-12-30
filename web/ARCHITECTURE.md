@@ -110,7 +110,7 @@ extraProducts/{sku}      { sku, barcode, description, location, extra, barcodes?
 - `quantity` is always the total units: units → quantity; packages → packageContent*packageCount;
   mixed → packageContent*packageCount + looseUnits.
 
-- Name suggestion: in the quantity form a worker can suggest a better product name (`counts.nameNote` + `nameNoteBy`). It is a
+- Name suggestion: in the quantity form a worker can suggest a better product name (`counts.nameNote` + `nameNoteBy`), behind its own button and a second confirmation. It is a
   remark only: shown live in the progress tab and in the "הערה" column of the export; the catalog is never changed.
   Deploy the rules before the site: old rules refuse a count carrying it.
 

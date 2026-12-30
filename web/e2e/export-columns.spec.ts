@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
 import * as XLSX from "xlsx";
-import { adminLogin, adminTab, countsByLoc, expectNoScanner, enterBarcode, newUser, readyWorker, saveUnits, seedBase, setLocation } from "./helpers";
+import { adminLogin, adminTab, countsByLoc, expectNoScanner, enterBarcode, newUser, readyWorker, saveUnits, seedBase, setLocation, suggestName } from "./helpers";
 
 // Export columns for every quantity type, counted through the real UI and read back from the downloaded file:
 // סוג כמות | תכולת אריזה | כמות אריזות | יחידות בודדות | כמות יחידות (סה"כ).
@@ -64,15 +64,25 @@ test("a worker's suggested product name reaches the admin live and the export, a
   await readyWorker(w.page, "רוני", null);
   await setLocation(w.page, "A-1");
   await enterBarcode(w.page, "7290000000035");
-  await w.page.getByRole("button", { name: "המלץ על שם אחר" }).click();
-  await w.page.getByLabel("המלצה לשם אחר למוצר").fill("שוקולד מריר 70% 100 גרם");
+  // started and not approved: nothing is saved until the worker decides
+  await w.page.getByRole("button", { name: "המלץ על שינוי שם" }).click();
+  await expect(w.page.getByRole("button", { name: "המשך לאישור" })).toBeDisabled();
+  await w.page.getByLabel("השם שאתה ממליץ").fill("טעות");
+  await w.page.getByRole("button", { name: "המשך לאישור" }).click();
+  await expect(w.page.getByText("רגע, בטוח שצריך לשנות את השם?")).toBeVisible();
+  await w.page.getByLabel("כמות יחידות").fill("5");
+  await w.page.getByRole("button", { name: "שמור והמשך" }).click();
+  await expect(w.page.getByText("יש לאשר או לבטל אותה לפני השמירה")).toBeVisible();
+  expect(await countsByLoc()).toEqual([]);
+  await w.page.getByRole("button", { name: "בטל המלצה" }).click();
+  await suggestName(w.page, "שוקולד מריר 70% 100 גרם");
   await saveUnits(w.page, "5");
   await expect(admin.page.getByText("המלצות לשינוי שם (1)")).toBeVisible();
   await expect(admin.page.getByText("שוקולד מריר 70% 100 גרם")).toBeVisible();
 
   // counted again: the suggestion is there to keep or clear
   await enterBarcode(w.page, "7290000000035");
-  await expect(w.page.getByLabel("המלצה לשם אחר למוצר")).toHaveValue("שוקולד מריר 70% 100 גרם");
+  await expect(w.page.getByText("המלצה לשינוי שם: שוקולד מריר 70% 100 גרם")).toBeVisible();
   await saveUnits(w.page, "6");
   await expect.poll(countsByLoc).toMatchObject([{ sku: "0003", quantity: 6, description: "שוקולד מריר", nameNote: "שוקולד מריר 70% 100 גרם", nameNoteBy: "רוני" }]);
 
@@ -86,7 +96,7 @@ test("a worker's suggested product name reaches the admin live and the export, a
   expect(rows[0]).toMatchObject({ "תאור": "שוקולד מריר", "הערה": "המלצה לשינוי שם: שוקולד מריר 70% 100 גרם (רוני)" });
 
   await enterBarcode(w.page, "7290000000035");
-  await w.page.getByLabel("המלצה לשם אחר למוצר").fill("");
+  await w.page.getByRole("button", { name: "הסר המלצה" }).click();
   await saveUnits(w.page, "6");
   await expect.poll(async () => (await countsByLoc())[0].nameNote).toBeUndefined();
   await admin.ctx.close(); await w.ctx.close();

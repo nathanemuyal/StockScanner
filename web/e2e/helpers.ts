@@ -175,6 +175,14 @@ export async function saveUnits(page: Page, qty: string) {
   await expectNoScanner(page);
 }
 
+/** Suggest another product name in the open quantity form: dedicated button, name, second confirmation. */
+export async function suggestName(page: Page, name: string) {
+  await page.getByRole("button", { name: "המלץ על שינוי שם" }).click();
+  await page.getByLabel("השם שאתה ממליץ").fill(name);
+  await page.getByRole("button", { name: "המשך לאישור" }).click();
+  await page.getByRole("button", { name: "כן, אני בטוח" }).click();
+}
+
 /** Approve a worker straight through Firestore (fast path for specs that are not about approval). */
 export async function approveRest(name: string, areaId: string | null = "area1") {
   const u = (await listDocsRest("users")).find((x) => x.data.name === name);
