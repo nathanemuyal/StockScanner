@@ -49,7 +49,9 @@ input[type="checkbox"]:focus-visible { outline: 3px solid color-mix(in srgb, var
 /* ---- navigation: side rail (desktop) / bottom bar (phone) ---- */
 .nav-icon { font-size: 22px; line-height: 1; flex: none; width: 28px; text-align: center; }
 .rail { position: fixed; z-index: 8; top: 0; bottom: 0; inset-inline-start: 0; width: 64px; display: flex; flex-direction: column; background: var(--surface); border-inline-end: 1px solid var(--border); box-shadow: var(--shadow); overflow: hidden; transition: width .2s ease, box-shadow .2s; }
-.rail:hover, .rail.open, .rail:focus-within { width: 236px; box-shadow: var(--shadow-lg); }
+.rail:hover, .rail.open { width: 236px; box-shadow: var(--shadow-lg); }
+/* keyboard focus only: a tab clicked with the mouse keeps the focus and must not hold the rail open over the page */
+.rail:has(:focus-visible) { width: 236px; box-shadow: var(--shadow-lg); }
 .rail-toggle { flex: none; height: 64px; border: 0; background: transparent; font-size: 24px; cursor: pointer; color: var(--primary); }
 .rail-toggle:hover { background: var(--primary-soft); }
 .rail-list { display: flex; flex-direction: column; gap: 4px; padding: 6px 10px; overflow: hidden auto; scrollbar-width: none; }
@@ -57,7 +59,8 @@ input[type="checkbox"]:focus-visible { outline: 3px solid color-mix(in srgb, var
 .rail-item:hover { background: var(--primary-soft); }
 .rail-item[aria-selected="true"] { background: var(--primary); color: var(--primary-text); box-shadow: 0 2px 8px rgba(34, 80, 224, .35); }
 .rail-label { opacity: 0; transition: opacity .15s; display: inline-flex; gap: 6px; align-items: center; }
-.rail:hover .rail-label, .rail.open .rail-label, .rail:focus-within .rail-label { opacity: 1; }
+.rail:hover .rail-label, .rail.open .rail-label { opacity: 1; }
+.rail:has(:focus-visible) .rail-label { opacity: 1; }
 .admin .screen-header { padding-inline-start: calc(64px + var(--gutter)); }
 .admin-body, .admin .screen-body { padding-inline-start: 80px; }
 .admin-body { max-width: 1064px; }

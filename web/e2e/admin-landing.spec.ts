@@ -49,3 +49,18 @@ test("a promoted worker lands in the panel, counts there under their own name; a
   await expect(page.getByLabel("סיסמה")).toHaveCount(0);
   await ctx.close();
 });
+
+test("the side menu closes after a tab is clicked and the mouse leaves; the keyboard still opens it", async ({ browser }) => {
+  await seedBase();
+  const { ctx, page } = await newUser(browser);
+  await adminLogin(page);
+  const rail = page.locator(".rail");
+  const width = async () => (await rail.boundingBox())!.width;
+  await rail.getByRole("tab", { name: "עובדים" }).click();
+  await expect.poll(width).toBeGreaterThan(200);
+  await page.mouse.move(200, 500);
+  await expect.poll(width).toBeLessThan(80);
+  await page.keyboard.press("Tab");
+  await expect.poll(width).toBeGreaterThan(200);
+  await ctx.close();
+});
