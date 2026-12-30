@@ -86,6 +86,8 @@ extraProducts/{sku}      { sku, barcode, description, location, extra, barcodes?
   export includes extra products plus a "לא מוכרים" sheet of still-open items.
 - Unknown barcode: the worker must photograph the product; the item carries `barcode` + `photo`. Only the app requires the
   photo: the rules still accept a barcode without one, so a phone on an older version does not lose its item.
+- Both requests carry the quantity as units / packages / mixed (`quantityType`, `packageContent`, `packageCount`, `looseUnits`;
+  `quantity` = total units), kept when linked. Deploy the rules before the site: old rules refuse the added fields.
 - Photo request: a worker who cannot find the barcode sends a photo instead (`unknownItems` with `barcode: ""` and
   `photo` = JPEG data URL ≤ 200k chars, compressed client-side by `lib/photo.ts`; no Firebase Storage on the free plan).
   The admin sees the picture in "לא מוכרים" and links it to a catalog מקט: counted under the product's own barcode, no alias.

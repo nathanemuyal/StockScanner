@@ -11,8 +11,9 @@ import Screen, { Loading } from "../ui/Screen";
 import Button from "../ui/Button";
 import { Notice, Toast } from "../ui/Notice";
 import Scanner from "./Scanner";
-import QuantityForm from "./QuantityForm";
+import QuantityForm, { useQuantity } from "./QuantityForm";
 import { buildCountData, countId, legacyCountId, type CountQuantity } from "../lib/counts";
+import { TYPE_UNITS } from "../lib/quantity";
 import { LOCKED_LOCATION_MSG, finishedLocations, locationAccess, normLocation } from "./logic";
 import { useShelfLock } from "./shelfLock";
 import { reportAnomalies } from "./anomaly";
@@ -132,11 +133,11 @@ export default function Counting({ me, area, onRelease, canDefine, lockFinished,
   }, [myCounts]);
   const pendingHere = useMemo(() => openUnknown.filter((u) => u.location === location).length, [openUnknown, location]);
 
-  const sendUnknown = (barcode: string, description: string, quantity: number, photo: string) => {
+  const sendUnknown = (barcode: string, description: string, quantity: CountQuantity, photo: string) => {
     if (!location || shelfBlocked) return;
     lock.touch();
     const item: Omit<UnknownItem, "createdAt"> = {
-      barcode, photo, description, quantity, location, areaId: me.areaId, uid: me.uid, userName: me.name, status: "open",
+      barcode, photo, description, ...quantity, location, areaId: me.areaId, uid: me.uid, userName: me.name, status: "open",
     };
     // offline-safe: do not await the server ack
     setDoc(doc(collection(db, "unknownItems")), { ...item, createdAt: serverTimestamp() })
@@ -445,15 +446,15 @@ function ManualEntry({ label, onSubmit }: { label: string; onSubmit: (v: string)
  */
 function PhotoRequestForm({ barcode, onSend, onCancel }: {
   barcode?: string;
-  onSend: (description: string, quantity: number, photo: string) => void; onCancel: () => void;
+  onSend: (description: string, quantity: CountQuantity, photo: string) => void; onCancel: () => void;
 }) {
   const [photo, setPhoto] = useState("");
   const [desc, setDesc] = useState("");
-  const [qty, setQty] = useState("1");
+  const { fields, read } = useQuantity({ type: TYPE_UNITS, units: "1", content: "", pkgs: "", loose: "" });
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
-  const n = Number(qty);
-  const valid = Number.isFinite(n) && n > 0 && !!photo && !busy;
+  const q = read();
+  const valid = typeof q !== "string" && q.quantity > 0 && !!photo && !busy;
   const onFile = async (f: File | undefined) => {
     if (!f) return;
     setBusy(true); setErr("");
@@ -462,7 +463,7 @@ function PhotoRequestForm({ barcode, onSend, onCancel }: {
   };
   return (
     <form className="card" style={{ display: "flex", flexDirection: "column", gap: 10 }}
-      onSubmit={(e) => { e.preventDefault(); if (valid) onSend(desc.trim(), n, photo); }}>
+      onSubmit={(e) => { e.preventDefault(); if (valid) onSend(desc.trim(), q, photo); }}>
       <Notice kind="warning">{barcode
         ? <>ברקוד לא נמצא בקטלוג — צלם את המוצר ושלח למנהל<br /><b dir="ltr">{barcode}</b></>
         : "לא מצאת ברקוד? צלם את המוצר ושלח למנהל — הוא ישייך אותו למקט"}</Notice>
@@ -473,7 +474,7 @@ function PhotoRequestForm({ barcode, onSend, onCancel }: {
       {photo && <img src={photo} alt="תמונת המוצר" style={{ maxWidth: "100%", maxHeight: 240, borderRadius: 8, alignSelf: "center" }} />}
       {err && <Notice kind="error">{err}</Notice>}
       <label>תיאור (אופציונלי)<input value={desc} onChange={(e) => setDesc(e.target.value)} /></label>
-      <label>כמות (יחידות)<input type="number" inputMode="numeric" min={1} value={qty} onChange={(e) => setQty(e.target.value)} /></label>
+      {fields}
       <div className="w-row">
         <Button type="submit" disabled={!valid}>שלח למנהל</Button>
         <Button type="button" variant="secondary" onClick={onCancel}>ביטול</Button>

@@ -95,7 +95,7 @@ test("the same unknown barcode sent twice from one shelf counts once, by the las
   await setLocation(w.page, "A-1");
   for (const n of ["7", "8"]) {
     await enterBarcode(w.page, "999888777666");
-    await w.page.getByLabel("כמות (יחידות)").fill(n);
+    await w.page.getByLabel("כמות יחידות").fill(n);
     await attachPhoto(w.page);
     await w.page.getByRole("button", { name: "שלח למנהל" }).click();
   }

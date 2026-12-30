@@ -450,6 +450,10 @@ describe("security hardening", () => {
     await assertFails(setDoc(doc(as("w1"), "unknownItems/u2"), { ...ok, barcode: "9".repeat(501) }));
     await assertFails(setDoc(doc(as("w1"), "unknownItems/u3"), { ...ok, note: "x" }));
     await assertSucceeds(setDoc(doc(as("w1"), "unknownItems/u4"), ok));
+    const mixed = { ...ok, quantity: 27, quantityType: "מעורב", packageContent: 6, packageCount: 4, looseUnits: 3 };
+    await assertSucceeds(setDoc(doc(as("w1"), "unknownItems/u5"), mixed));
+    await assertFails(setDoc(doc(as("w1"), "unknownItems/u6"), { ...mixed, quantityType: "x" }));
+    await assertFails(setDoc(doc(as("w1"), "unknownItems/u7"), { ...mixed, packageCount: -1 }));
   });
   it("worker may send a photo instead of a barcode, but only a small JPEG", async () => {
     const photo = "data:image/jpeg;base64," + "A".repeat(1000);

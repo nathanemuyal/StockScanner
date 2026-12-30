@@ -168,7 +168,7 @@ test.describe("worker counting", () => {
     await enterBarcode(w.page, "999888777666");
     await expect(w.page.getByText("ברקוד לא נמצא בקטלוג — צלם את המוצר ושלח למנהל")).toBeVisible();
     await w.page.getByLabel("תיאור (אופציונלי)").fill("בקבוק מסתורי");
-    await w.page.getByLabel("כמות (יחידות)").fill("7");
+    await w.page.getByLabel("כמות יחידות").fill("7");
     // no photo, no sending; a photo taken for one barcode is not kept for the next one
     const send = w.page.getByRole("button", { name: "שלח למנהל", exact: true });
     await expect(send).toBeDisabled();
@@ -179,7 +179,7 @@ test.describe("worker counting", () => {
     await expect(send).toBeDisabled();
     await enterBarcode(w.page, "999888777666");
     await w.page.getByLabel("תיאור (אופציונלי)").fill("בקבוק מסתורי");
-    await w.page.getByLabel("כמות (יחידות)").fill("7");
+    await w.page.getByLabel("כמות יחידות").fill("7");
     await attachPhoto(w.page);
     await send.click();
     await expectNoScanner(w.page);
@@ -224,3 +224,33 @@ test.describe("worker counting", () => {
 });
 
 async function ctx_close(...us: { ctx: { close(): Promise<void> } }[]) { for (const u of us) await u.ctx.close(); }
+
+test("a product without a מקט can be sent in packages or mixed, and is linked with that breakdown", async ({ browser }) => {
+  await seedBase();
+  const admin = await newUser(browser), w = await newUser(browser);
+  await readyWorker(w.page, "נועה", null);
+  await setLocation(w.page, "A-3");
+  const send = w.page.getByRole("button", { name: "שלח למנהל", exact: true });
+  await enterBarcode(w.page, "999888777111");
+  await w.page.getByRole("button", { name: "מעורב", exact: true }).click();
+  await attachPhoto(w.page);
+  await expect(send).toBeDisabled();
+  await w.page.getByLabel("תכולת חבילה (יחידות)").fill("6");
+  await w.page.getByLabel("כמות חבילות").fill("4");
+  await w.page.getByLabel("יחידות בודדות").fill("3");
+  await expect(w.page.getByText("סך הכל יחידות: 27")).toBeVisible();
+  await send.click();
+  await expect(w.page.getByText("ממתינים למנהל (1)")).toBeVisible();
+
+  await adminLogin(admin.page);
+  await adminTab(admin.page, "לא מוכרים");
+  const card = admin.page.locator(".card", { hasText: "999888777111" });
+  await expect(card).toContainText("כמות: 27 (4 חבילות × 6 + 3 בודדות)");
+  await card.getByRole("button", { name: "שייך למוצר קיים" }).click();
+  await admin.page.getByPlaceholder("חיפוש לפי מקט / תיאור").fill("שוקולד");
+  await admin.page.getByRole("button", { name: /שוקולד מריר · 0003/ }).click();
+  await expect(card).toHaveCount(0);
+  expect((await countsByLoc()).find((r) => r.barcode === "999888777111"))
+    .toMatchObject({ quantity: 27, quantityType: "מעורב", packageContent: 6, packageCount: 4, looseUnits: 3 });
+  await Promise.all([admin.ctx.close(), w.ctx.close()]);
+});
