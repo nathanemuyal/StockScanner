@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { collection, deleteDoc, doc, onSnapshot, query, serverTimestamp, setDoc, where } from "firebase/firestore";
+import { collection, deleteDoc, doc, onSnapshot, query, setDoc, where } from "firebase/firestore";
 import { db } from "../firebase";
 import type { Area, CountDoc, Product, UnknownItem, UserDoc } from "../types";
 import { aliasData, aliasRef, defineBarcode, loadCatalog, refreshCatalog, watchAliases, type Catalog } from "../lib/catalog";
@@ -13,6 +13,7 @@ import { Notice, Toast } from "../ui/Notice";
 import Scanner from "./Scanner";
 import QuantityForm, { useQuantity } from "./QuantityForm";
 import { buildCountData, countId, legacyCountId, nameNoteFields, type CountQuantity } from "../lib/counts";
+import { safeDelete, safeSet } from "./safetyCopies";
 import { QUOTA_MSG } from "../lib/quota";
 import { TYPE_UNITS } from "../lib/quantity";
 import { LOCKED_LOCATION_MSG, finishedLocations, locationAccess, normLocation } from "./logic";
@@ -141,7 +142,7 @@ export default function Counting({ me, area, onRelease, canDefine, lockFinished,
       barcode, photo, description, ...quantity, location, areaId: me.areaId, uid: me.uid, userName: me.name, status: "open",
     };
     // offline-safe: do not await the server ack
-    setDoc(doc(collection(db, "unknownItems")), { ...item, createdAt: serverTimestamp() })
+    safeSet(doc(collection(db, "unknownItems")), item)
       .catch(() => setMsg("השליחה למנהל נכשלה"));
     setNotFound(null);
     setPhotoReq(false);
@@ -258,7 +259,7 @@ export default function Counting({ me, area, onRelease, canDefine, lockFinished,
       ...nameNoteFields(nameNote || (recount ? existing?.nameNote ?? "" : ""), me.name, existing),
     }, q, existing?.createdAt);
     // offline, setDoc resolves only on server ack: do not block the UI on it
-    setDoc(doc(db, "counts", countId(location, product.sku, barcode)), data)
+    safeSet(doc(db, "counts", countId(location, product.sku, barcode)), data)
       .catch(() => setMsg("השמירה נכשלה"));
     if (existing && existing.id !== countId(location, product.sku, barcode)) deleteDoc(doc(db, "counts", existing.id)).catch(() => undefined);
     setMsg("נשמר");
@@ -274,7 +275,7 @@ export default function Counting({ me, area, onRelease, canDefine, lockFinished,
   };
 
   const remove = (c: CountDoc & { id: string }) => {
-    if (confirm(`למחוק את הספירה של ${c.description || c.sku}?`)) deleteDoc(doc(db, "counts", c.id)).catch(() => setMsg("המחיקה נכשלה"));
+    if (confirm(`למחוק את הספירה של ${c.description || c.sku}?`)) safeDelete(doc(db, "counts", c.id)).catch(() => setMsg("המחיקה נכשלה"));
   };
 
   const edit = (c: CountDoc) => {

@@ -10,6 +10,8 @@ import Button from "../ui/Button";
 import InstallPrompt from "../ui/InstallPrompt";
 import JoinScan from "./JoinScan";
 import Counting from "./Counting";
+import SafetyNotice from "./SafetyNotice";
+import { useCopies } from "./safetyCopies";
 import PendingWrites, { hadUnsent } from "./PendingWrites";
 import "./worker.css";
 
@@ -67,6 +69,8 @@ export default function WorkerHome() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [uid, !!me]);
 
+  const copies = useCopies(me?.uid ?? "");
+
   if (isAdmin && !busy) return <Navigate to="/admin" replace />;
 
   const banner = !online && <div className="w-offline">אין חיבור - עובד במצב לא מקוון</div>;
@@ -80,7 +84,8 @@ export default function WorkerHome() {
   if (me.status === "pending") return wrap(<Notice kind="info">שלום {me.name}, ממתין לאישור המנהל... המסך יתעדכן אוטומטית.</Notice>);
   if (me.status === "blocked") return wrap(<>
     <Notice kind="error">הגישה שלך נחסמה. פנה למנהל.</Notice>
-    {hadUnsent(me.uid) && <Notice kind="warning">ייתכן שספירות שעוד לא נשלחו מהטלפון הזה לא נקלטו. עדכן את המנהל.</Notice>}
+    {!copies.length && hadUnsent(me.uid) && <Notice kind="warning">ייתכן שספירות שעוד לא נשלחו מהטלפון הזה לא נקלטו. עדכן את המנהל.</Notice>}
+    <SafetyNotice uid={me.uid} areaId={me.areaId} canSend={false} />
   </>);
 
   return (
@@ -95,6 +100,7 @@ export default function WorkerHome() {
         </div>
       )}
       <PendingWrites uid={me.uid} />
+      <SafetyNotice uid={me.uid} areaId={me.areaId} />
       <Counting me={me} area={null} lockFinished watchShelves onBusy={setBusy} />
     </>
   );
