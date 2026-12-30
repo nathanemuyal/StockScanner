@@ -144,7 +144,13 @@ export interface UnknownItem {
   /** JPEG data URL of the product; the app always sends one (items sent by older versions may have none) */
   photo?: string;
   description: string;
+  /** total units */
   quantity: number;
+  /** how the worker counted it, as in CountDoc; items sent by older versions have none (plain units) */
+  quantityType?: QuantityType;
+  packageContent?: number;
+  packageCount?: number;
+  looseUnits?: number;
   location: string;
   areaId: string | null;
   uid: string;

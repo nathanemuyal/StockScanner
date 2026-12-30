@@ -4,7 +4,8 @@ import { db } from "../firebase";
 import Button from "../ui/Button";
 import { Notice } from "../ui/Notice";
 import { aliasData, aliasRef, loadCatalog, type Catalog } from "../lib/catalog";
-import { buildCountData, countId, normLocation, unitsQuantity } from "../lib/counts";
+import { buildCountData, countId, normLocation, addQuantity, unknownQuantity } from "../lib/counts";
+import { TYPE_MIXED, TYPE_UNITS } from "../lib/quantity";
 import type { CountDoc, Product, UnknownItem } from "../types";
 
 type Row = UnknownItem & { id: string };
@@ -49,10 +50,10 @@ export async function linkItem(id: string, p: Product) {
     if (!src.barcode) {
       // a photo is of units whose barcode was not found, next to the scanned ones: they are added to the row
       tx.set(ref, buildCountData({ ...row, uid: base?.uid ?? item.uid, userName: base?.userName ?? item.userName },
-        unitsQuantity((base?.quantity ?? 0) + item.quantity), base?.createdAt));
+        base ? addQuantity(base, unknownQuantity(item)) : unknownQuantity(item), base?.createdAt));
     } else if (!base?.updatedAt || !item.createdAt || item.createdAt.toMillis() >= base.updatedAt.toMillis()) {
       // the same barcode on the same shelf: the last count wins, by when it was counted, not by when it was linked
-      tx.set(ref, { ...buildCountData({ ...row, uid: item.uid, userName: item.userName }, unitsQuantity(item.quantity), base?.createdAt ?? item.createdAt),
+      tx.set(ref, { ...buildCountData({ ...row, uid: item.uid, userName: item.userName }, unknownQuantity(item), base?.createdAt ?? item.createdAt),
         ...(item.createdAt ? { updatedAt: item.createdAt } : {}) });
     }
     if (src.barcode) tx.set(aliasRef(src.barcode), aliasData(src.barcode, sku));
@@ -68,6 +69,13 @@ export async function rejectItem(id: string) {
     tx.update(itemRef, { status: "rejected" });
   });
 }
+
+/** " (4 חבילות × 6 + 3 בודדות)"; empty for plain units */
+const breakdown = (u: UnknownItem) => {
+  const q = unknownQuantity(u);
+  if (q.quantityType === TYPE_UNITS) return "";
+  return ` (${q.packageCount} חבילות × ${q.packageContent}${q.quantityType === TYPE_MIXED ? ` + ${q.looseUnits} בודדות` : ""})`;
+};
 
 const fmt = (ts: UnknownItem["createdAt"]) => (ts ? ts.toDate().toLocaleString("he-IL") : "");
 
@@ -115,7 +123,7 @@ function ItemCard({ row, catalog, onError }: { row: Row; catalog: Catalog | null
         <img src={row.photo} alt="תמונת המוצר שנשלחה" onClick={() => setZoom(!zoom)}
           style={{ width: zoom ? "100%" : 140, maxWidth: "100%", borderRadius: 8, cursor: "zoom-in", alignSelf: "flex-start" }} />
       )}
-      <small>{row.description || "ללא תיאור"} · כמות: {row.quantity} · מיקום: {row.location} · {row.userName} · {fmt(row.createdAt)}</small>
+      <small>{row.description || "ללא תיאור"} · כמות: {row.quantity}{breakdown(row)} · מיקום: {row.location} · {row.userName} · {fmt(row.createdAt)}</small>
       {open && mode === "" && (
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
           <Button disabled={busy} onClick={() => setMode("link")}>שייך למוצר קיים</Button>

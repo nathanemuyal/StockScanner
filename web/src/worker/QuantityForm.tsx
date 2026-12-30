@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { BarcodeInfo, CountDoc, Product, QuantityType } from "../types";
 import { QUANTITY_TYPES, TYPE_MIXED, TYPE_PACKAGE, TYPE_UNITS, normalizeType, totalUnits } from "../lib/quantity";
+import type { CountQuantity } from "../lib/counts";
 import Button from "../ui/Button";
 import { Notice } from "../ui/Notice";
 import { parseQty } from "./logic";
@@ -17,7 +18,7 @@ interface Props {
   existing?: CountDoc;
   /** back at a finished location: the quantity replaces the earlier count, which is not shown */
   recount?: boolean;
-  onSave: (q: Pick<CountDoc, "quantityType" | "packageContent" | "packageCount" | "looseUnits" | "quantity">) => Promise<void>;
+  onSave: (q: CountQuantity) => Promise<void>;
   onCancel: () => void;
   /** Back to the camera: the scan was not the product in hand. */
   onRescan?: () => void;
@@ -25,7 +26,7 @@ interface Props {
 
 /** Quantity entry: units / packages / mixed — same rules as the Android InventoryActivity. */
 /** InventoryActivity: a counted row is restored as typed; otherwise the code's role shapes the form, counting fields empty. */
-function initial(existing?: CountDoc, info?: BarcodeInfo) {
+function initial(existing?: CountDoc, info?: BarcodeInfo): QuantityInit {
   if (existing) {
     const type = normalizeType(existing.quantityType);
     return {
@@ -40,41 +41,66 @@ function initial(existing?: CountDoc, info?: BarcodeInfo) {
 
 const ROLE_LABEL = { "בודד": "ברקוד בודד", "אריזה": "ברקוד אריזה", "מעורב": "ברקוד אריזה ובודד" } as const;
 
-export default function QuantityForm({ product, location, barcode, info, existing, recount, onSave, onCancel, onRescan }: Props) {
-  const ini = initial(existing, info);
+interface QuantityInit { type: QuantityType; units: string; content: string; pkgs: string; loose: string }
+
+/** The units / packages / mixed choice with its fields, shared by the count form and the request sent to the admin. */
+export function useQuantity(ini: QuantityInit, onChange?: () => void) {
   const [type, setType] = useState<QuantityType>(ini.type);
   const [units, setUnits] = useState(ini.units);
   const [content, setContent] = useState(ini.content);
   const [pkgs, setPkgs] = useState(ini.pkgs);
   const [loose, setLoose] = useState(ini.loose);
-  const [err, setErr] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
 
   const n = (s: string) => parseQty(s) ?? 0;
   const total = totalUnits({ quantityType: type, units: n(units), packageContent: n(content), packageCount: n(pkgs), looseUnits: n(loose) });
 
-  const save = async () => {
-    if (type === TYPE_UNITS && parseQty(units) === null) return setErr("יש להזין כמות תקינה");
-    if (type !== TYPE_UNITS && (parseQty(content) === null || parseQty(pkgs) === null))
-      return setErr("יש להזין כמות תכולה וכמות חבילות תקינות");
-    if (type === TYPE_MIXED && parseQty(loose) === null) return setErr("יש להזין כמות יחידות בודדות תקינה");
-    setBusy(true);
-    try {
-      await onSave({
-        quantityType: type,
-        packageContent: type === TYPE_UNITS ? 0 : n(content),
-        packageCount: type === TYPE_UNITS ? 0 : n(pkgs),
-        looseUnits: type === TYPE_MIXED ? n(loose) : 0,
-        quantity: total,
-      });
-    } catch { setErr("השמירה נכשלה"); setBusy(false); }
+  /** What was typed, or the message saying what is missing. */
+  const read = (): CountQuantity | string => {
+    if (type === TYPE_UNITS && parseQty(units) === null) return "יש להזין כמות תקינה";
+    if (type !== TYPE_UNITS && (parseQty(content) === null || parseQty(pkgs) === null)) return "יש להזין כמות תכולה וכמות חבילות תקינות";
+    if (type === TYPE_MIXED && parseQty(loose) === null) return "יש להזין כמות יחידות בודדות תקינה";
+    return {
+      quantityType: type,
+      packageContent: type === TYPE_UNITS ? 0 : n(content),
+      packageCount: type === TYPE_UNITS ? 0 : n(pkgs),
+      looseUnits: type === TYPE_MIXED ? n(loose) : 0,
+      quantity: total,
+    };
   };
 
   const field = (label: string, v: string, set: (s: string) => void) => (
     <label>{label}
-      <input type="text" inputMode="numeric" pattern="[0-9]*" value={v} onChange={(e) => { setErr(null); set(e.target.value); }} />
+      <input type="text" inputMode="numeric" pattern="[0-9]*" value={v} onChange={(e) => { onChange?.(); set(e.target.value); }} />
     </label>
   );
+  const fields = (
+    <>
+      <div className="w-tabs">
+        {TYPES.map((t) => (
+          <Button key={t} type="button" variant={t === type ? "primary" : "secondary"} onClick={() => { setType(t); onChange?.(); }}>{t}</Button>
+        ))}
+      </div>
+      {type === TYPE_UNITS && field("כמות יחידות", units, setUnits)}
+      {type !== TYPE_UNITS && field("תכולת חבילה (יחידות)", content, setContent)}
+      {type !== TYPE_UNITS && field("כמות חבילות", pkgs, setPkgs)}
+      {type === TYPE_MIXED && field("יחידות בודדות", loose, setLoose)}
+      <div className="w-big">סך הכל יחידות: {total}</div>
+    </>
+  );
+  return { fields, read };
+}
+
+export default function QuantityForm({ product, location, barcode, info, existing, recount, onSave, onCancel, onRescan }: Props) {
+  const [err, setErr] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const { fields, read } = useQuantity(initial(existing, info), () => setErr(null));
+
+  const save = async () => {
+    const q = read();
+    if (typeof q === "string") return setErr(q);
+    setBusy(true);
+    try { await onSave(q); } catch { setErr("השמירה נכשלה"); setBusy(false); }
+  };
 
   return (
     <div className="card" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
@@ -84,16 +110,7 @@ export default function QuantityForm({ product, location, barcode, info, existin
         {info && <div><small>{ROLE_LABEL[info.role]}{info.content > 0 ? ` · ${info.content} יח' באריזה` : ""}</small></div>}</div>
       {recount && <Notice kind="info">אם המוצר כבר נספר כאן, הכמות הזאת תחליף את הקודמת.</Notice>}
       {existing && <Notice kind="info">כבר נספר: {existing.quantity} (ע"י {existing.userName}). השמירה תחליף את הכמות.</Notice>}
-      <div className="w-tabs">
-        {TYPES.map((t) => (
-          <Button key={t} variant={t === type ? "primary" : "secondary"} onClick={() => { setType(t); setErr(null); }}>{t}</Button>
-        ))}
-      </div>
-      {type === TYPE_UNITS && field("כמות יחידות", units, setUnits)}
-      {type !== TYPE_UNITS && field("תכולת חבילה (יחידות)", content, setContent)}
-      {type !== TYPE_UNITS && field("כמות חבילות", pkgs, setPkgs)}
-      {type === TYPE_MIXED && field("יחידות בודדות", loose, setLoose)}
-      <div className="w-big">סך הכל יחידות: {total}</div>
+      {fields}
       {err && <Notice kind="error">{err}</Notice>}
       <div className="w-row">
         <Button disabled={busy} onClick={save}>שמור והמשך</Button>
