@@ -115,3 +115,23 @@ test("a shelf typed in small letters is the same shelf", async ({ browser }) => 
   await expect.poll(async () => (await countsByLoc()).map((c) => c.location)).toEqual(["A-1"]);
   await ctx.close();
 });
+
+test("a failed rejection says so on the item itself; a rejected item leaves the list at once", async ({ browser }) => {
+  await seedBase();
+  for (const [id, quantity] of [["u1", 14], ["u2", 141]] as const) {
+    await setDocRest(`unknownItems/${id}`, { barcode: "7290101790488", description: "", quantity, location: "A-1", areaId: null, uid: "w", userName: "w", status: "open" });
+  }
+  const { ctx, page } = await newUser(browser);
+  await adminLogin(page); await adminTab(page, "לא מוכרים");
+  const card = page.locator(".card", { hasText: "כמות: 141" });
+  await page.route(/:commit/, (r) => r.fulfill({ status: 403, json: { error: { code: 403, status: "PERMISSION_DENIED", message: "no" } } }));
+  await card.getByRole("button", { name: "דחה" }).click();
+  await expect(card.getByText(/הפעולה נכשלה/)).toBeVisible();
+  await page.unroute(/:commit/);
+  await card.getByRole("button", { name: "דחה" }).click();
+  await expect(card).toHaveCount(0);
+  await expect(page.locator(".card", { hasText: "כמות: 14 " })).toBeVisible();
+  expect((await getDocRest("unknownItems/u2"))!.status).toBe("rejected");
+  expect((await getDocRest("unknownItems/u1"))!.status).toBe("open");
+  await ctx.close();
+});

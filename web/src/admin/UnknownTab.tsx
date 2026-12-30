@@ -102,18 +102,27 @@ export default function UnknownTab() {
 
 function ItemCard({ row, catalog, onError }: { row: Row; catalog: Catalog | null; onError: (s: string) => void }) {
   const [mode, setMode] = useState<"" | "link">("");
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState<"" | "link" | "reject">("");
+  // The list is long and can lag behind the server by seconds: the result shows on the card itself, at once.
+  const [done, setDone] = useState(false);
+  const [err, setErr] = useState("");
   const open = row.status === "open";
 
-  const run = async (fn: () => Promise<void>) => {
-    setBusy(true); onError("");
-    try { await fn(); setMode(""); } catch (e) { onError("הפעולה נכשלה: " + (e as Error).message); }
-    setBusy(false);
+  const run = async (what: "link" | "reject", fn: () => Promise<void>) => {
+    setBusy(what); setErr(""); onError("");
+    try { await fn(); setMode(""); setDone(true); }
+    catch (e) {
+      const text = "הפעולה נכשלה: " + (e as Error).message;
+      // handled by another admin: this card is about to leave the list, so the message goes above it
+      if ((e as Error).message === HANDLED) onError(text); else setErr(text);
+    }
+    setBusy("");
   };
-  const link = (p: Product) => run(() => linkItem(row.id, p));
-  const reject = () => run(() => rejectItem(row.id));
+  const link = (p: Product) => run("link", () => linkItem(row.id, p));
+  const reject = () => run("reject", () => rejectItem(row.id));
   const [zoom, setZoom] = useState(false);
 
+  if (open && done) return null;
   return (
     <div className="card" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
       <div>
@@ -125,13 +134,14 @@ function ItemCard({ row, catalog, onError }: { row: Row; catalog: Catalog | null
           style={{ width: zoom ? "100%" : 140, maxWidth: "100%", borderRadius: 8, cursor: "zoom-in", alignSelf: "flex-start" }} />
       )}
       <small>{row.description || "ללא תיאור"} · כמות: {row.quantity}{breakdown(row)} · מיקום: {row.location} · {row.userName} · {fmt(row.createdAt)}</small>
+      {err && <Notice kind="error">{err}</Notice>}
       {open && mode === "" && (
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-          <Button disabled={busy} onClick={() => setMode("link")}>שייך למוצר קיים</Button>
-          <Button variant="danger" disabled={busy} onClick={reject}>דחה</Button>
+          <Button disabled={!!busy} onClick={() => setMode("link")}>שייך למוצר קיים</Button>
+          <Button variant="danger" disabled={!!busy} onClick={reject}>{busy === "reject" ? "דוחה…" : "דחה"}</Button>
         </div>
       )}
-      {open && mode === "link" && <LinkPicker catalog={catalog} busy={busy} onPick={link} onCancel={() => setMode("")} />}
+      {open && mode === "link" && <LinkPicker catalog={catalog} busy={!!busy} onPick={link} onCancel={() => setMode("")} />}
     </div>
   );
 }
