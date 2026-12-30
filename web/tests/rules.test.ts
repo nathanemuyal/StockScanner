@@ -498,34 +498,20 @@ describe("shelf locks", () => {
   });
 });
 
-describe("alerts and holds", () => {
+describe("alerts", () => {
   beforeEach(() => seed());
   const alert = (uid: string, extra = {}) => ({
     type: "shelf", uid, userName: uid, location: "A-1", skus: 11, status: "open", createdAt: serverTimestamp(), ...extra });
-  const holdMyself = (uid: string, target = uid, id = "x1") => {
-    const db = as(uid), b = writeBatch(db);
-    b.set(doc(db, "alerts", id), alert(uid));
-    b.update(doc(db, "users", target), { hold: { alertId: id, location: "A-1", at: serverTimestamp() } });
-    return b.commit();
-  };
-  it("a worker stops only themselves, together with the alert", async () => {
-    await assertFails(updateDoc(doc(as("w1"), "users/w1"), { hold: { alertId: "none", location: "A-1", at: serverTimestamp() } }));
-    await assertFails(holdMyself("w1", "p1"));
-    await assertFails(holdMyself("p1"));
-    await assertSucceeds(holdMyself("w1"));
-  });
-  it("while held: no counts, no deletes, no unknown items, and no way out but the admin", async () => {
+  it("nothing stops a worker: an older app cannot set a hold, and one left from it is ignored", async () => {
+    const db = as("w1"), b = writeBatch(db);
+    b.set(doc(db, "alerts", "x1"), alert("w1"));
+    b.update(doc(db, "users", "w1"), { hold: { alertId: "x1", location: "A-1", at: serverTimestamp() } });
+    await assertFails(b.commit());
+    await updateDoc(doc(as("admin"), "users/w1"), { hold: { alertId: "x1", location: "A-1", at: serverTimestamp() } });
     await assertSucceeds(setDoc(doc(as("w1"), "counts/c1"), countData("w1", "a1")));
-    await holdMyself("w1");
-    await assertFails(setDoc(doc(as("w1"), "counts/c2"), countData("w1", "a1")));
-    await assertFails(deleteDoc(doc(as("w1"), "counts/c1")));
-    await assertFails(setDoc(doc(as("w1"), "unknownItems/u1"), { barcode: "9", description: "", quantity: 1, location: "A-1", areaId: "a1",
+    await assertSucceeds(deleteDoc(doc(as("w1"), "counts/c1")));
+    await assertSucceeds(setDoc(doc(as("w1"), "unknownItems/u1"), { barcode: "9", description: "", quantity: 1, location: "A-1", areaId: "a1",
       uid: "w1", userName: "w", status: "open", createdAt: serverTimestamp() }));
-    await assertFails(updateDoc(doc(as("w1"), "users/w1"), { hold: deleteField() }));
-    await assertFails(updateDoc(doc(as("w1"), "users/w1"), { hold: null }));
-    await assertSucceeds(updateDoc(doc(as("w1"), "users/w1"), { lastSeen: serverTimestamp() }));
-    await assertSucceeds(updateDoc(doc(as("admin"), "users/w1"), { hold: deleteField(), allowedShelves: ["A-1"] }));
-    await assertSucceeds(setDoc(doc(as("w1"), "counts/c2"), countData("w1", "a1")));
   });
   it("a worker cannot approve shelves for themselves, or read or change alerts", async () => {
     await assertFails(updateDoc(doc(as("w1"), "users/w1"), { allowedShelves: ["A-1"] }));

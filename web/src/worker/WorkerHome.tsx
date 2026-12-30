@@ -11,7 +11,6 @@ import InstallPrompt from "../ui/InstallPrompt";
 import JoinScan from "./JoinScan";
 import Counting from "./Counting";
 import PendingWrites, { hadUnsent } from "./PendingWrites";
-import { SHELF_MAX_SKUS } from "../lib/anomalies";
 import "./worker.css";
 
 function useOnline() {
@@ -68,16 +67,6 @@ export default function WorkerHome() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [uid, !!me]);
 
-  // the admin's answer after a hold. `at` is empty until the server has the hold, so a refused one is not taken for an answer
-  const lastHold = useRef<string | null>(null);
-  const [answer, setAnswer] = useState<{ location: string; kept: boolean } | null>(null);
-  useEffect(() => {
-    if (!me) return;
-    if (me.hold) { if (me.hold.at) lastHold.current = me.hold.location; setAnswer(null); return; }
-    if (lastHold.current) setAnswer({ location: lastHold.current, kept: !!me.allowedShelves?.includes(lastHold.current) });
-    lastHold.current = null;
-  }, [me]);
-
   if (isAdmin && !busy) return <Navigate to="/admin" replace />;
 
   const banner = !online && <div className="w-offline">אין חיבור - עובד במצב לא מקוון</div>;
@@ -94,16 +83,6 @@ export default function WorkerHome() {
     {hadUnsent(me.uid) && <Notice kind="warning">ייתכן שספירות שעוד לא נשלחו מהטלפון הזה לא נקלטו. עדכן את המנהל.</Notice>}
   </>);
 
-  if (me.hold) return wrap(<>
-    <PendingWrites uid={me.uid} />
-    <div className="card w-hold" role="alert">
-      <div className="w-hold-icon" aria-hidden="true">✋</div>
-      <h2>יש להמתין למנהל המערכת</h2>
-      <p>נספרו יותר מ-{SHELF_MAX_SKUS} מקטים במדף <b dir="ltr">{me.hold.location}</b>, ולכן הספירה נעצרה עד שהמנהל יחליט איך להמשיך.</p>
-      <p className="muted">{me.hold.at ? "ההתראה נשלחה למנהל. המסך ייפתח לבד אחרי ההחלטה." : "ההתראה תישלח למנהל ברגע שיהיה חיבור."}</p>
-    </div>
-  </>);
-
   return (
     <>
       {banner}
@@ -112,16 +91,6 @@ export default function WorkerHome() {
         <div className="w-answer">
           <Notice kind="info">אתה עכשיו עובד. אפשר להמשיך לספור.
             <div style={{ marginTop: 8 }}><Button variant="secondary" onClick={() => nav("/", { replace: true })}>הבנתי</Button></div>
-          </Notice>
-        </div>
-      )}
-      {answer && (
-        <div className="w-answer">
-          <Notice kind={answer.kept ? "success" : "warning"}>
-            {answer.kept
-              ? <>המנהל אישר את הספירה במדף <b dir="ltr">{answer.location}</b>. אפשר להמשיך.</>
-              : <>המנהל מחק את הספירה שלך במדף <b dir="ltr">{answer.location}</b>. יש לספור אותו מחדש.</>}
-            <div style={{ marginTop: 8 }}><Button variant="secondary" onClick={() => setAnswer(null)}>הבנתי</Button></div>
           </Notice>
         </div>
       )}

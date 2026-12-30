@@ -6,17 +6,16 @@ let clock = 0;
 const shelf = (location: string, n: number) => Array.from({ length: n }, (_, i) => ({ location, sku: `${location}-${i}`, createdAt: ts(++clock) }));
 
 describe("too many מקטים on one shelf", () => {
-  it("the 10th is fine, the 11th stops the worker", () => {
-    expect(checkSave(shelf("A", 9), "A", "x").hold).toBe(false);
-    expect(checkSave(shelf("A", 10), "A", "x")).toMatchObject({ hold: true, skus: 11 });
+  it("the 10th is fine, the 11th alerts, once", () => {
+    expect(checkSave(shelf("A", 9), "A", "x").over).toBe(false);
+    expect(checkSave(shelf("A", 10), "A", "x")).toMatchObject({ over: true, skus: 11 });
+    expect(checkSave(shelf("A", 11), "A", "x")).toMatchObject({ over: false, skus: 12 });
   });
   it("correcting a product already counted is not another מקט, nor is a second barcode of it", () => {
-    expect(checkSave(shelf("A", 10), "A", "A-3")).toMatchObject({ hold: false, skus: 10 });
+    expect(checkSave(shelf("A", 10), "A", "A-3")).toMatchObject({ over: false, skus: 10 });
   });
-  it("other shelves do not count, and an approved shelf does not stop again", () => {
-    expect(checkSave([...shelf("A", 10), ...shelf("B", 3)], "B", "x").hold).toBe(false);
-    expect(checkSave(shelf("A", 11), "A", "x", ["A"]).hold).toBe(false);
-    expect(checkSave(shelf("A", 11), "A", "x", ["B"]).hold).toBe(true);
+  it("other shelves do not count", () => {
+    expect(checkSave([...shelf("A", 10), ...shelf("B", 3)], "B", "x").over).toBe(false);
   });
 });
 
