@@ -18,7 +18,8 @@ interface Props {
   existing?: CountDoc;
   /** back at a finished location: the quantity replaces the earlier count, which is not shown */
   recount?: boolean;
-  onSave: (q: CountQuantity) => Promise<void>;
+  /** nameNote: the worker's suggestion for a better product name, "" = none */
+  onSave: (q: CountQuantity, nameNote: string) => Promise<void>;
   onCancel: () => void;
   /** Back to the camera: the scan was not the product in hand. */
   onRescan?: () => void;
@@ -93,13 +94,15 @@ export function useQuantity(ini: QuantityInit, onChange?: () => void) {
 export default function QuantityForm({ product, location, barcode, info, existing, recount, onSave, onCancel, onRescan }: Props) {
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState(existing?.nameNote ?? "");
+  const [noteOpen, setNoteOpen] = useState(!!existing?.nameNote);
   const { fields, read } = useQuantity(initial(existing, info), () => setErr(null));
 
   const save = async () => {
     const q = read();
     if (typeof q === "string") return setErr(q);
     setBusy(true);
-    try { await onSave(q); } catch { setErr("השמירה נכשלה"); setBusy(false); }
+    try { await onSave(q, noteOpen ? note : ""); } catch { setErr("השמירה נכשלה"); setBusy(false); }
   };
 
   return (
@@ -111,6 +114,12 @@ export default function QuantityForm({ product, location, barcode, info, existin
       {recount && <Notice kind="info">אם המוצר כבר נספר כאן, הכמות הזאת תחליף את הקודמת.</Notice>}
       {existing && <Notice kind="info">כבר נספר: {existing.quantity} (ע"י {existing.userName}). השמירה תחליף את הכמות.</Notice>}
       {fields}
+      {noteOpen ? (
+        <label>המלצה לשם אחר למוצר
+          <input maxLength={200} value={note} onChange={(e) => setNote(e.target.value)} placeholder="איך נכון לקרוא למוצר?" />
+          <small className="muted">ההמלצה נשלחת למנהל כהערה. השם בקטלוג לא משתנה.</small>
+        </label>
+      ) : <Button variant="secondary" onClick={() => setNoteOpen(true)}>✏️ המלץ על שם אחר למוצר</Button>}
       {err && <Notice kind="error">{err}</Notice>}
       <div className="w-row">
         <Button disabled={busy} onClick={save}>שמור והמשך</Button>

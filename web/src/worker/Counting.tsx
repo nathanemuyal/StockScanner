@@ -12,7 +12,7 @@ import Button from "../ui/Button";
 import { Notice, Toast } from "../ui/Notice";
 import Scanner from "./Scanner";
 import QuantityForm, { useQuantity } from "./QuantityForm";
-import { buildCountData, countId, legacyCountId, type CountQuantity } from "../lib/counts";
+import { buildCountData, countId, legacyCountId, nameNoteFields, type CountQuantity } from "../lib/counts";
 import { TYPE_UNITS } from "../lib/quantity";
 import { LOCKED_LOCATION_MSG, finishedLocations, locationAccess, normLocation } from "./logic";
 import { useShelfLock } from "./shelfLock";
@@ -241,7 +241,7 @@ export default function Counting({ me, area, onRelease, canDefine, lockFinished,
       .slice(0, 30);
   }, [catalog, text]);
 
-  const save = async (q: CountQuantity) => {
+  const save = async (q: CountQuantity, nameNote: string) => {
     if (!product || !location || shelfBlocked) return;
     lock.touch();
     // one row per product on a shelf: whoever counts it last sets the quantity, nothing is added up
@@ -253,6 +253,8 @@ export default function Counting({ me, area, onRelease, canDefine, lockFinished,
     const data = buildCountData({
       sku: product.sku, barcode, description: product.description, location,
       areaId: me.areaId, uid: me.uid, userName: me.name,
+      // on a recount the earlier suggestion is not shown, so leaving the field empty does not remove it
+      ...nameNoteFields(nameNote || (recount ? existing?.nameNote ?? "" : ""), me.name, existing),
     }, q, existing?.createdAt);
     // offline, setDoc resolves only on server ack: do not block the UI on it
     setDoc(doc(db, "counts", countId(location, product.sku, barcode)), data)

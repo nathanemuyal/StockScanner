@@ -116,6 +116,10 @@ export interface CountDoc {
   packageCount: number;
   looseUnits: number;
   quantity: number;
+  /** a better product name suggested by a worker: a remark for the admin and the export, the catalog is not changed */
+  nameNote?: string;
+  /** who suggested it (another worker may have counted the row since) */
+  nameNoteBy?: string;
   /** first time this (location, sku, barcode) row was counted: Android rowOrder */
   createdAt?: Timestamp | null;
   updatedAt?: Timestamp | null;

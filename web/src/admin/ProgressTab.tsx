@@ -45,6 +45,7 @@ export default function ProgressTab() {
           {catalog && total > 0 && <div className="progress" role="progressbar" aria-valuenow={Math.round((stats.skus / total) * 100)} aria-valuemin={0} aria-valuemax={100}><span style={{ width: `${Math.min(100, (stats.skus / total) * 100)}%` }} /></div>}</div>
       </div>
       <LockedShelves onError={setErr} />
+      <NameNotes counts={counts} />
       <div className="card"><h3>לפי אזור</h3>
         <Table head={["אזור", "מקטים", "שורות"]} rows={stats.byArea.map((a) => [a.label, a.skus, a.lines])} /></div>
       <div className="card"><h3>לפי עובד</h3>
@@ -72,6 +73,23 @@ export default function ProgressTab() {
         {!rows.length && <div className="empty">אין ספירות עדיין.</div>}
       </div>
     </>
+  );
+}
+
+/** Better product names suggested by the workers, live; the same ones are in the "הערה" column of the export. */
+function NameNotes({ counts }: { counts: CountRow[] }) {
+  const notes = counts.filter((c) => c.nameNote);
+  if (!notes.length) return null;
+  return (
+    <details className="card" open>
+      <summary>✏️ המלצות לשינוי שם ({notes.length})</summary>
+      {notes.map((c) => (
+        <div key={c.id} style={{ borderTop: "1px solid var(--border)", padding: "6px 0" }}>
+          <b>{c.nameNote}</b><br />
+          <span className="muted">במקום: {c.description || "ללא תיאור"} · {c.sku} · {c.location} · {c.nameNoteBy ?? c.userName}</span>
+        </div>
+      ))}
+    </details>
   );
 }
 

@@ -4,7 +4,7 @@ import { db } from "../firebase";
 import Button from "../ui/Button";
 import { Notice } from "../ui/Notice";
 import { aliasData, aliasRef, loadCatalog, type Catalog } from "../lib/catalog";
-import { buildCountData, countId, normLocation, addQuantity, unknownQuantity } from "../lib/counts";
+import { buildCountData, countId, normLocation, addQuantity, nameNoteFields, unknownQuantity } from "../lib/counts";
 import { TYPE_MIXED, TYPE_UNITS } from "../lib/quantity";
 import type { CountDoc, Product, UnknownItem } from "../types";
 
@@ -46,7 +46,8 @@ export async function linkItem(id: string, p: Product) {
     const ref = doc(db, "counts", countId(item.location, sku, item.barcode));
     const snap = await tx.get(ref);
     const base = snap.exists() ? (snap.data() as CountDoc) : null;
-    const row = { sku, barcode: item.barcode, description: base?.description || description, location: item.location, areaId: item.areaId ?? null };
+    const row = { sku, barcode: item.barcode, description: base?.description || description, location: item.location, areaId: item.areaId ?? null,
+      ...nameNoteFields(base?.nameNote ?? "", base?.userName ?? "", base ?? undefined) };
     if (!src.barcode) {
       // a photo is of units whose barcode was not found, next to the scanned ones: they are added to the row
       tx.set(ref, buildCountData({ ...row, uid: base?.uid ?? item.uid, userName: base?.userName ?? item.userName },

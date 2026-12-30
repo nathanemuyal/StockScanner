@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
 import * as XLSX from "xlsx";
-import { adminLogin, adminTab, expectNoScanner, enterBarcode, newUser, readyWorker, saveUnits, seedBase, setLocation } from "./helpers";
+import { adminLogin, adminTab, countsByLoc, expectNoScanner, enterBarcode, newUser, readyWorker, saveUnits, seedBase, setLocation } from "./helpers";
 
 // Export columns for every quantity type, counted through the real UI and read back from the downloaded file:
 // סוג כמות | תכולת אריזה | כמות אריזות | יחידות בודדות | כמות יחידות (סה"כ).
@@ -41,7 +41,7 @@ test("exported Excel has package content / package count / loose units / total f
 
   const wb = XLSX.read(readFileSync(loc.path));
   const aoa = XLSX.utils.sheet_to_json<string[]>(wb.Sheets["Sheet1"], { header: 1, raw: true, defval: "" });
-  expect(aoa[0]).toEqual(["מקט", "תאור", "ברקוד", "מיקום", "סוג כמות", "תכולת אריזה", "כמות אריזות", "יחידות בודדות", "כמות יחידות", "נספר בתאריך"]);
+  expect(aoa[0]).toEqual(["מקט", "תאור", "ברקוד", "מיקום", "סוג כמות", "תכולת אריזה", "כמות אריזות", "יחידות בודדות", "כמות יחידות", "נספר בתאריך", "הערה"]);
   const bySku = Object.fromEntries(aoa.slice(1).map((r) => [r[0], r.slice(4, 9)]));
   expect(bySku["1001"]).toEqual(["יחידות", "0", "0", "12", "12"]);
   expect(bySku["1002"]).toEqual(["אריזות", "6", "4", "0", "24"]);
@@ -53,5 +53,41 @@ test("exported Excel has package content / package count / loose units / total f
   }
   const sum = XLSX.utils.sheet_to_json<Record<string, string>>(wb.Sheets["סיכום"], { raw: false });
   expect(sum.find((r) => r["מקט"] === "0003" && r["מיקום"] === "סה״כ")?.["סה״כ יחידות"]).toBe("35");
+  await admin.ctx.close(); await w.ctx.close();
+});
+
+test("a worker's suggested product name reaches the admin live and the export, and survives another count", async ({ browser }) => {
+  await seedBase();
+  const admin = await newUser(browser), w = await newUser(browser);
+  await adminLogin(admin.page);
+  await adminTab(admin.page, "התקדמות");
+  await readyWorker(w.page, "רוני", null);
+  await setLocation(w.page, "A-1");
+  await enterBarcode(w.page, "7290000000035");
+  await w.page.getByRole("button", { name: "המלץ על שם אחר" }).click();
+  await w.page.getByLabel("המלצה לשם אחר למוצר").fill("שוקולד מריר 70% 100 גרם");
+  await saveUnits(w.page, "5");
+  await expect(admin.page.getByText("המלצות לשינוי שם (1)")).toBeVisible();
+  await expect(admin.page.getByText("שוקולד מריר 70% 100 גרם")).toBeVisible();
+
+  // counted again: the suggestion is there to keep or clear
+  await enterBarcode(w.page, "7290000000035");
+  await expect(w.page.getByLabel("המלצה לשם אחר למוצר")).toHaveValue("שוקולד מריר 70% 100 גרם");
+  await saveUnits(w.page, "6");
+  await expect.poll(countsByLoc).toMatchObject([{ sku: "0003", quantity: 6, description: "שוקולד מריר", nameNote: "שוקולד מריר 70% 100 גרם", nameNoteBy: "רוני" }]);
+
+  await adminTab(admin.page, "ייצוא");
+  const files: { name: string; path: string }[] = [];
+  admin.page.on("download", async (d) => { files.push({ name: d.suggestedFilename(), path: (await d.path())! }); });
+  await admin.page.getByRole("button", { name: "הורד קבצי ספירה" }).click();
+  await expect.poll(() => files.length).toBe(2);
+  const wb = XLSX.read(readFileSync(files.find((f) => f.name.includes("locations"))!.path));
+  const rows = XLSX.utils.sheet_to_json<Record<string, string>>(wb.Sheets["Sheet1"], { raw: false });
+  expect(rows[0]).toMatchObject({ "תאור": "שוקולד מריר", "הערה": "המלצה לשינוי שם: שוקולד מריר 70% 100 גרם (רוני)" });
+
+  await enterBarcode(w.page, "7290000000035");
+  await w.page.getByLabel("המלצה לשם אחר למוצר").fill("");
+  await saveUnits(w.page, "6");
+  await expect.poll(async () => (await countsByLoc())[0].nameNote).toBeUndefined();
   await admin.ctx.close(); await w.ctx.close();
 });

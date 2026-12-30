@@ -6,6 +6,7 @@
  *     (extension cut, invalid/control chars and whitespace -> "_", trim "_ .", blank -> "excel", max 80).
  *  2. Detail sheet (first sheet, named "Sheet1" like Android) headers, in order:
  *     מקט, תאור, ברקוד, מיקום, סוג כמות, תכולת אריזה, כמות אריזות, יחידות בודדות, כמות יחידות, נספר בתאריך.
+ *     Web only, after them: הערה = the name a worker suggested for the product, blank when none.
  *     יחידות בודדות: for type יחידות it equals כמות יחידות (loose units outside a carton); for מעורב the loose part.
  *     One row per scanned (מקט, מיקום, ברקוד); only counted rows (a log, uncounted catalog products are NOT written).
  *     Rows grouped by מקט, ordered by the sku's first-counted row, then by creation order inside the sku (groupedBySku).
@@ -161,7 +162,7 @@ function attachBarcodes(products: Product[], rows: ReturnType<typeof parseBarcod
 
 // ---------------------------------------------------------------- export
 
-const PRODUCT_HEADERS = ["מקט", "תאור", "ברקוד", "מיקום", "סוג כמות", "תכולת אריזה", "כמות אריזות", "יחידות בודדות", "כמות יחידות", "נספר בתאריך"];
+const PRODUCT_HEADERS = ["מקט", "תאור", "ברקוד", "מיקום", "סוג כמות", "תכולת אריזה", "כמות אריזות", "יחידות בודדות", "כמות יחידות", "נספר בתאריך", "הערה"];
 const SUMMARY_HEADERS = ["מקט", "תאור", "מיקום", "סה״כ יחידות"];
 const SUMMARY_TOTAL_LABEL = "סה״כ";
 const MULTIPLE_BARCODES_HEADERS = ["מקט", "תאור", "ברקוד", "תפקיד", "תכולה"];
@@ -226,6 +227,7 @@ function productRows(rows: Row[]): string[][] {
     // units-only counts are loose units by definition: they go to "יחידות בודדות" (mixed keeps its own loose part)
     String(normalizeType(c.quantityType) === "יחידות" ? (c.quantity ?? 0) : (c.looseUnits ?? 0)),
     String(c.quantity ?? 0), formatCountedAt(c.updatedAt),
+    c.nameNote ? `המלצה לשינוי שם: ${c.nameNote} (${c.nameNoteBy ?? c.userName})` : "",
   ]);
 }
 
