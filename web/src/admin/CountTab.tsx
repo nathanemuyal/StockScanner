@@ -3,6 +3,8 @@ import { doc, getDoc } from "firebase/firestore";
 import { auth, db } from "../firebase";
 import type { UserDoc } from "../types";
 import Counting from "../worker/Counting";
+import PendingWrites from "../worker/PendingWrites";
+import SafetyNotice from "../worker/SafetyNotice";
 import { Loading } from "../ui/Screen";
 import { useAreas } from "./hooks";
 
@@ -24,6 +26,8 @@ export default function CountTab() {
 
   return (
     <>
+      <PendingWrites uid={uid} />
+      <SafetyNotice uid={uid} areaId={areaId || null} />
       <div className="card">
         <label>אזור לספירה
           <select value={areaId} onChange={(e) => setAreaId(e.target.value)}>

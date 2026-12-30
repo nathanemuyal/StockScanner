@@ -146,6 +146,14 @@ Import: first sheet `מקט`, `ברקוד` required (`תאור`, `מיקום` op
   (a QR scan) happens only on the phone, and workers may read counts by location/area/uid for the live lists,
   `PendingWrites` and the area total.
 
+## Safety copies (nothing counted is lost silently)
+- Firestore keeps unsent writes on the phone, also when the app is closed or the quota is used up. A write the server
+  *refuses* is dropped, though. So every count and unknown item is also kept in IndexedDB (`worker/safetyCopies.ts`) until
+  the server has it; use `safeSet`/`safeDelete` for them, not `setDoc`/`deleteDoc`.
+- What was refused, or is missing on the server after a restart, is shown by `SafetyNotice`: send again (under the area of
+  now; a newer count of the row wins), save to a CSV file, or delete. Never sent again by itself: it may have been deleted
+  on the server on purpose (a count reset).
+
 ## Shelf lock (one person per shelf)
 - Opening a location takes `shelfLocks/{location}` `{ location, uid, userName, at }` in a transaction
   (`worker/shelfLock.ts`, admin counting included). Anyone else sees "המדף נעול" and gets in by themselves once it is free.
