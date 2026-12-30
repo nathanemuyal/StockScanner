@@ -17,7 +17,8 @@ const KEPT = "ספירות שכבר נשמרו לא ישתנו.";
 
 /**
  * Owner: scan any barcode and see at once which product it is. Has nothing to do with the count; the only thing
- * it can save is the link of a barcode to a catalog מקט: making one for an unknown barcode, changing or cancelling it.
+ * it can save is the link of a barcode to a catalog מקט: making one for an unknown barcode, changing the מקט of any other
+ * (one of the Excel too), and cancelling. Every phone follows at once (watchAliases).
  */
 export default function ProductScan() {
   const [step, setStep] = useState<Step>({ at: "closed" });
@@ -30,11 +31,11 @@ export default function ProductScan() {
   useEffect(() => (loaded ? watchAliases(setCatalog) : undefined), [loaded]);
 
   /** Show the new state now and save it; put the old one back if it is refused. Offline, setDoc only resolves on server ack. */
-  function save(code: string, barcode: string, sku: string, next: Catalog, after: Result, before: Result) {
+  function save(code: string, barcode: string, sku: string, over: boolean, next: Catalog, after: Result, before: Result) {
     const show = showFor(code), old = catalog;
     setCatalog(next);
     show(after);
-    setDoc(aliasRef(barcode), aliasData(barcode, sku))
+    setDoc(aliasRef(barcode), aliasData(barcode, sku, over))
       .catch(() => { setCatalog(old); show({ ...before, error: "השינוי לא נשמר. נסה שוב." }); });
   }
 
@@ -42,16 +43,20 @@ export default function ProductScan() {
   function link(code: string, hit: ProductHit | null, p: Product) {
     const barcode = hit?.barcode ?? code; // the spelling the link is saved under
     const name = `${p.description || p.sku} (מקט ${p.sku})`;
-    if (!catalog || !window.confirm(hit ? `לשנות את השיוך של הברקוד ${barcode} למוצר ${name}?\n${KEPT}` : `לשייך את הברקוד ${barcode} למוצר ${name}?`)) return;
+    if (!catalog || !window.confirm(hit ? `להעביר את הברקוד ${barcode} ממקט ${hit.product.sku} למוצר ${name}?\n\nהשינוי יחול על כל העובדים. ${KEPT}` : `לשייך את הברקוד ${barcode} למוצר ${name}?`)) return;
     const r = defineBarcode(catalog, barcode, p.sku, !!hit);
     if (!r.ok) return showFor(code)({ hit, error: r.error });
-    save(code, barcode, r.product.sku, r.catalog,
-      { hit: { product: r.product, barcode }, done: hit ? "השיוך שונה." : "הברקוד שויך למוצר." }, { hit });
+    save(code, barcode, r.product.sku, r.over, r.catalog,
+      { hit: { product: r.product, barcode }, done: hit ? "המקט שונה לכל העובדים." : "הברקוד שויך למוצר." }, { hit });
   }
 
   function unlink(code: string, hit: ProductHit) {
-    if (!catalog || !window.confirm(`לבטל את השיוך של הברקוד ${hit.barcode} למוצר ${hit.product.description || hit.product.sku}?\n${KEPT}`)) return;
-    save(code, hit.barcode, "", unlinkBarcode(catalog, hit.barcode), { hit: null, done: "השיוך בוטל. הברקוד לא משויך לאף מקט." }, { hit });
+    if (!catalog) return;
+    const next = unlinkBarcode(catalog, hit.barcode), back = next.byBarcode.get(hit.barcode);
+    if (!window.confirm(back ? `להחזיר את הברקוד ${hit.barcode} למקט ${back.sku}, כמו באקסל?\n${KEPT}`
+      : `לבטל את השיוך של הברקוד ${hit.barcode} למוצר ${hit.product.description || hit.product.sku}?\n${KEPT}`)) return;
+    save(code, hit.barcode, "", false, next, back ? { hit: { product: back, barcode: hit.barcode }, done: "הברקוד חזר למקט שבאקסל." }
+      : { hit: null, done: "השיוך בוטל. הברקוד לא משויך לאף מקט." }, { hit });
   }
 
   async function onCode(code: string) {
@@ -70,6 +75,8 @@ export default function ProductScan() {
 
   const close = () => setStep({ at: "closed" });
   const info = step.at === "result" && step.hit ? catalog?.info.get(step.hit.barcode) : undefined;
+  const linked = step.at === "result" && !!step.hit && !!catalog?.aliases.has(step.hit.barcode);
+  const was = step.at === "result" && step.hit ? catalog?.replaced.get(step.hit.barcode) : undefined;
   const picker = (code: string, hit: ProductHit | null) =>
     <LinkPicker catalog={catalog} busy={false} onPick={(p) => link(code, hit, p)} onCancel={() => showFor(code)({ hit })} />;
   return (
@@ -99,11 +106,11 @@ export default function ProductScan() {
                   <p>מקט: <b dir="ltr">{step.hit.product.sku}</b></p>
                   {info && info.content > 0 && <p>{info.role}, תכולה: <b>{info.content}</b></p>}
                   {step.hit.product.location && <p>מיקום בקטלוג: <b dir="ltr">{step.hit.product.location}</b></p>}
-                  {catalog?.aliases.has(step.hit.barcode) && (step.linking ? picker(step.code, step.hit) : (
+                  {step.hit.barcode && (step.linking ? picker(step.code, step.hit) : (
                     <div className="row">
-                      <span className="muted" style={{ flexBasis: "100%" }}>הברקוד שויך ידנית</span>
-                      <Button variant="secondary" onClick={() => showFor(step.code)({ hit: step.hit, linking: true })}>שנה שיוך</Button>
-                      <Button variant="danger" onClick={() => step.hit && unlink(step.code, step.hit)}>בטל שיוך</Button>
+                      {linked && <span className="muted" style={{ flexBasis: "100%" }}>{was ? <>המקט שונה ידנית. באקסל: <b dir="ltr">{was.row.sku}</b></> : "הברקוד שויך ידנית"}</span>}
+                      <Button variant="secondary" onClick={() => showFor(step.code)({ hit: step.hit, linking: true })}>שנה מקט</Button>
+                      {linked && <Button variant="danger" onClick={() => step.hit && unlink(step.code, step.hit)}>{was ? "החזר למקט שבאקסל" : "בטל שיוך"}</Button>}
                     </div>
                   ))}
                 </>

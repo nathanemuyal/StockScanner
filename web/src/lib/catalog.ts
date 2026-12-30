@@ -18,9 +18,17 @@ export interface Catalog {
   info: Map<string, BarcodeInfo>;
   /** Android barcodes table in id order: sheet rows, then primary codes, then admin aliases */
   barcodeRows: BarcodeRow[];
-  /** barcode -> מקט of the admin links in effect: the only barcodes whose link can be changed or cancelled in the app */
+  /** barcode -> מקט of the admin links in effect, the changed barcodes of the Excel included */
   aliases: Map<string, string>;
+  /** what an admin link took the place of: cancelling the link brings it back */
+  replaced: Map<string, Replaced>;
 }
+
+/** `primary`: the products whose own barcode this was, [as in the Excel, the copy without it that is used meanwhile] */
+interface Replaced { row: BarcodeRow; primary: [Product, Product][] }
+
+/** An admin link: barcode, מקט, and whether it also beats the Excel (the owner changed the מקט of a barcode in it). */
+export type Alias = [barcode: string, sku: string, over?: boolean];
 
 export function indexCatalog(list: Product[], version = 0): Catalog {
   const byBarcode = new Map<string, Product>();
@@ -43,7 +51,7 @@ export function indexCatalog(list: Product[], version = 0): Catalog {
   };
   for (const r of sheet) add(r);
   for (const p of list) if (p.barcode) add({ barcode: p.barcode, sku: p.sku, role: "בודד", content: 0 });
-  return { version, list, byBarcode, bySku, info, barcodeRows: rows, aliases: new Map() };
+  return { version, list, byBarcode, bySku, info, barcodeRows: rows, aliases: new Map(), replaced: new Map() };
 }
 
 /** main: the catalog itself. secondary: a second Excel that only fills in מקטים missing from the main one. */
@@ -117,14 +125,37 @@ async function deleteChunks(q: Query): Promise<void> {
 export const aliasId = (barcode: string) => (barcode.includes("/") ? encodeURIComponent(barcode) : barcode);
 export const aliasRef = (barcode: string) => doc(db, "barcodeAliases", aliasId(barcode));
 /** Written with an empty sku, the doc is a cancelled link: it stays, so that open devices learn of it like of a new one. */
-export const aliasData = (barcode: string, sku: string) => ({ barcode, sku, createdAt: serverTimestamp() });
+export const aliasData = (barcode: string, sku: string, over = false) =>
+  ({ barcode, sku, ...(over ? { over } : {}), createdAt: serverTimestamp() });
+
+/** Puts products in place of others everywhere in the (already copied) catalog. */
+function swapProducts(cat: Catalog, pairs: [Product, Product][]) {
+  if (!pairs.length) return;
+  const to = new Map(pairs);
+  cat.list.forEach((p, i) => { const n = to.get(p); if (n) cat.list[i] = n; });
+  for (const m of [cat.bySku, cat.byBarcode]) m.forEach((p, k) => { const n = to.get(p); if (n) m.set(k, n); });
+}
+
+/** Gives a barcode that has an owner to another מקט of the catalog (an unknown מקט, or the same one, changes nothing). */
+function replaceOwner(cat: Catalog, barcode: string, sku: string) {
+  const i = cat.barcodeRows.findIndex((r) => r.barcode === barcode);
+  if (i < 0 || !cat.bySku.has(sku) || cat.barcodeRows[i].sku === sku) return;
+  const row = cat.barcodeRows[i];
+  // counting by מקט uses the product's own barcode: the previous owner must not go on using this one
+  const primary = cat.list.filter((p) => p.sku === row.sku && p.barcode === barcode).map((p): [Product, Product] => [p, { ...p, barcode: "" }]);
+  swapProducts(cat, primary);
+  cat.replaced.set(barcode, { row, primary });
+  cat.barcodeRows[i] = { ...row, sku };
+  cat.byBarcode.set(barcode, cat.bySku.get(sku)!);
+  cat.aliases.set(barcode, sku);
+}
 
 /**
  * Additions on top of the main catalog. aliases = [barcode, sku] in creation order. Order of precedence, for a מקט and
- * for a barcode: main Excel, manual מקטים, admin links, and last the secondary catalog, which only fills gaps: a מקט
+ * for a barcode: links the owner put over the Excel, main Excel, manual מקטים, other admin links, and last the secondary catalog, which only fills gaps: a מקט
  * that exists already is not taken from it at all, and a barcode that already belongs to a מקט never moves.
  */
-export function applyOverlay(base: Catalog, aliases: [string, string][], extras: Product[], secondary: Product[] = []): Catalog {
+export function applyOverlay(base: Catalog, aliases: Alias[], extras: Product[], secondary: Product[] = []): Catalog {
   if (aliases.length === 0 && extras.length === 0 && secondary.length === 0) return base;
   const fresh = extras.filter((e) => !base.bySku.has(e.sku));
   const list = [...base.list, ...fresh];
@@ -133,7 +164,7 @@ export function applyOverlay(base: Catalog, aliases: [string, string][], extras:
   const info = new Map(base.info);
   const barcodeRows = [...base.barcodeRows];
   const linked = new Map(base.aliases);
-  const result: Catalog = { version: base.version, list, byBarcode, bySku, info, barcodeRows, aliases: linked };
+  const result: Catalog = { version: base.version, list, byBarcode, bySku, info, barcodeRows, aliases: linked, replaced: new Map(base.replaced) };
   const add = (barcode: string, sku: string, role: BarcodeInfo["role"] = "בודד", content = 0) => {
     if (!barcode || info.has(barcode)) return;
     info.set(barcode, { barcode, role, content });
@@ -149,7 +180,8 @@ export function applyOverlay(base: Catalog, aliases: [string, string][], extras:
   const missing = secondary.filter((p) => !bySku.has(p.sku)).map((p): Product => ({ ...p, secondary: true }));
   // before the links: a link may point to a מקט of the secondary catalog
   for (const p of missing) if (!bySku.has(p.sku)) bySku.set(p.sku, p);
-  for (const [barcode, sku] of aliases) {
+  for (const [barcode, sku, over] of aliases) {
+    if (over && info.has(barcode)) { replaceOwner(result, barcode, sku); continue; }
     if (barcode && !info.has(barcode)) linked.set(barcode, sku);
     add(barcode, sku);
   }
@@ -162,6 +194,7 @@ export function applyOverlay(base: Catalog, aliases: [string, string][], extras:
       const hit = findCatalogCode(before, barcode);
       return !!hit && before.byBarcode.get(hit)?.sku !== sku;
     };
+    for (const r of indexCatalog(missing).barcodeRows) if (linked.has(r.barcode) && !result.replaced.has(r.barcode)) result.replaced.set(r.barcode, { row: r, primary: [] });
     for (const r of indexCatalog(missing).barcodeRows) if (!taken(r.barcode, r.sku)) add(r.barcode, r.sku, r.role, r.content);
     for (const p of missing) {
       // counting by מקט uses the primary barcode: it must not be one that belongs to another מקט
@@ -172,12 +205,21 @@ export function applyOverlay(base: Catalog, aliases: [string, string][], extras:
   return result;
 }
 
-/** The catalog without an admin link. A barcode that comes from the Excel (or a manual מקט) is left as it is. */
+/** The catalog without an admin link. A barcode the link took from the Excel goes back to its מקט there. */
 export function unlinkBarcode(cat: Catalog, barcode: string): Catalog {
   if (!cat.aliases.has(barcode)) return cat;
   const without = <V,>(m: Map<string, V>) => { const c = new Map(m); c.delete(barcode); return c; };
-  return { ...cat, byBarcode: without(cat.byBarcode), info: without(cat.info), aliases: without(cat.aliases),
-    barcodeRows: cat.barcodeRows.filter((r) => r.barcode !== barcode) };
+  const was = cat.replaced.get(barcode);
+  const next: Catalog = { ...cat, list: [...cat.list], bySku: new Map(cat.bySku), byBarcode: without(cat.byBarcode), info: without(cat.info),
+    aliases: without(cat.aliases), replaced: without(cat.replaced),
+    barcodeRows: was ? cat.barcodeRows.map((r) => (r.barcode === barcode ? was.row : r)) : cat.barcodeRows.filter((r) => r.barcode !== barcode) };
+  if (was) {
+    swapProducts(next, was.primary.map(([own, copy]) => [copy, own]));
+    next.info.set(barcode, { barcode, role: was.row.role, content: was.row.content });
+    const owner = next.bySku.get(was.row.sku);
+    if (owner) next.byBarcode.set(barcode, owner);
+  }
+  return next;
 }
 
 /** Admin additions read so far, by doc id: a refresh asks the server only for newer ones instead of re-reading them all. */
@@ -238,17 +280,17 @@ async function readOverlay(name: keyof typeof overlayDocs, onlyNew: boolean): Pr
   if (answered) done();
 }
 
-async function loadOverlay(onlyNew = false): Promise<{ aliases: [string, string][]; extras: Product[] }> {
+async function loadOverlay(onlyNew = false): Promise<{ aliases: Alias[]; extras: Product[] }> {
   await Promise.all([readOverlay("barcodeAliases", onlyNew), readOverlay("extraProducts", onlyNew)]);
   return overlay();
 }
 
 /** The admin additions read so far. */
-function overlay(): { aliases: [string, string][]; extras: Product[] } {
+function overlay(): { aliases: Alias[]; extras: Product[] } {
   const a = [...overlayDocs.barcodeAliases.values()], e = [...overlayDocs.extraProducts.values()];
   const ts = (d: (typeof a)[number]) => (d.data() as { createdAt?: { toMillis(): number } }).createdAt?.toMillis?.() ?? Infinity;
-  const aliases: [string, string][] = a.sort((x, y) => ts(x) - ts(y))
-    .flatMap((d) => { const x = d.data() as { sku?: string; barcode?: string }; return x.sku ? [[x.barcode ?? d.id, x.sku] as [string, string]] : []; });
+  const aliases = a.sort((x, y) => ts(x) - ts(y))
+    .flatMap((d) => { const x = d.data() as { sku?: string; barcode?: string; over?: boolean }; return x.sku ? [[x.barcode ?? d.id, x.sku, x.over === true] as Alias] : []; });
   const extras = e.map((d) => {
     const x = d.data() as Partial<ExtraProductDoc>;
     const p: Product = { sku: x.sku ?? d.id, barcode: x.barcode ?? "", description: x.description ?? "", location: x.location ?? "", extra: x.extra ?? {} };
@@ -346,21 +388,23 @@ async function readChunks(kind: CatalogKind, version: number, expected: number |
 }
 
 export type DefineResult =
-  | { ok: true; product: Product; catalog: Catalog }
+  | { ok: true; product: Product; catalog: Catalog; /** save the link as one that beats the Excel */ over: boolean }
   | { ok: false; error: string };
 
 /**
  * Admin met a barcode that is not in the catalog while counting: tie it to an existing מקט on the spot
  * (barcodeAliases). New מקטים are never created — only מקטים of the uploaded catalog are allowed.
- * `relink`: the barcode may already be linked by an admin, and moves to the new מקט; one from the Excel never moves.
+ * `relink` (owner, after a confirmation): the barcode already belongs to a מקט, by a link or in the Excel, and moves.
  * Returns the catalog as it will look once the alias doc is written.
  */
 export function defineBarcode(cat: Catalog, barcode: string, sku: string, relink = false): DefineResult {
   const s = sku.trim();
   if (!s) return { ok: false, error: "יש להזין מקט" };
   const owner = cat.byBarcode.get(barcode);
-  if (owner && !(relink && cat.aliases.has(barcode))) return { ok: false, error: `הברקוד כבר משויך למקט ${owner.sku}` };
+  if (owner && (!relink || owner.sku === s)) return { ok: false, error: `הברקוד כבר משויך למקט ${owner.sku}` };
   const product = cat.bySku.get(s);
   if (!product) return { ok: false, error: `המקט ${s} לא קיים בקטלוג` };
-  return { ok: true, product, catalog: applyOverlay(unlinkBarcode(cat, barcode), [[barcode, s]], []) };
+  const free = unlinkBarcode(cat, barcode);
+  const catalog = applyOverlay(free, [[barcode, s, relink]], []);
+  return { ok: true, product: catalog.bySku.get(s)!, catalog, over: relink && free.info.has(barcode) };
 }

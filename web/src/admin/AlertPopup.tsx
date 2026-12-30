@@ -23,7 +23,7 @@ export default function AlertPopup() {
   const a = waiting[0];
   if (!a) return null;
   return (
-    <div className="popup-backdrop noprint">
+    <div className="popup-backdrop corner noprint">
       <div role="alertdialog" aria-label="התראת חריגה" className="popup">
         {waiting.length > 1 && <small className="popup-more">ועוד {waiting.length - 1} התראות</small>}
         <AlertCard key={a.id} alert={a} onLater={() => setLater([...later, a.id])} />
