@@ -25,7 +25,11 @@ export const auth = getAuth(app);
 function makeDb() {
   try {
     return initializeFirestore(app, {
-      localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }),
+      localCache: persistentLocalCache({
+        // the default 40 MB is less than the photos of a busy day: documents pushed out of the cache are read (and billed) again
+        cacheSizeBytes: 200 * 1024 * 1024,
+        tabManager: persistentMultipleTabManager(),
+      }),
     });
   } catch {
     // persistence unsupported (private mode etc.) -> default memory cache

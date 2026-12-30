@@ -5,6 +5,8 @@ import Button from "../ui/Button";
 import { Notice } from "../ui/Notice";
 import { aliasData, aliasRef, loadCatalog, type Catalog } from "../lib/catalog";
 import { buildCountData, countId, normLocation, addQuantity, nameNoteFields, unknownQuantity } from "../lib/counts";
+import { errorText } from "../lib/quota";
+import { setUnknownCount, useUnknownCount } from "./unknownCount";
 import { TYPE_MIXED, TYPE_UNITS } from "../lib/quantity";
 import type { CountDoc, Product, UnknownItem } from "../types";
 
@@ -12,19 +14,23 @@ type Row = UnknownItem & { id: string };
 
 function useUnknown(onlyOpen: boolean) {
   const [rows, setRows] = useState<Row[]>([]);
+  const [loaded, setLoaded] = useState(false);
   useEffect(() => {
     const col = collection(db, "unknownItems");
     return onSnapshot(onlyOpen ? query(col, where("status", "==", "open")) : col,
-      (s) => setRows(s.docs.map((d) => ({ id: d.id, ...(d.data() as UnknownItem) }))
-        .sort((a, b) => (b.createdAt?.toMillis() ?? Infinity) - (a.createdAt?.toMillis() ?? Infinity))),
+      (s) => {
+        setRows(s.docs.map((d) => ({ id: d.id, ...(d.data() as UnknownItem) }))
+          .sort((a, b) => (b.createdAt?.toMillis() ?? Infinity) - (a.createdAt?.toMillis() ?? Infinity)));
+        setLoaded(true);
+      },
       () => undefined);
   }, [onlyOpen]);
-  return rows;
+  return { rows, loaded };
 }
 
-/** Live count of open items, shown on the tab label. */
+/** Number of open items, shown on the tab label. */
 export function UnknownBadge() {
-  const n = useUnknown(true).length;
+  const n = useUnknownCount();
   return n > 0 ? <span className="badge" style={{ marginInlineStart: 6, background: "var(--danger, #c62828)", color: "#fff", borderRadius: 999, padding: "0 7px" }}>{n}</span> : null;
 }
 
@@ -82,11 +88,14 @@ const fmt = (ts: UnknownItem["createdAt"]) => (ts ? ts.toDate().toLocaleString("
 
 export default function UnknownTab() {
   const [showAll, setShowAll] = useState(false);
-  const rows = useUnknown(false);
+  // the handled ones, with their photos, are read only when asked for
+  const { rows, loaded } = useUnknown(!showAll);
   const [catalog, setCatalog] = useState<Catalog | null>(null);
   const [err, setErr] = useState("");
   useEffect(() => { loadCatalog().then(setCatalog).catch(() => setErr("טעינת הקטלוג נכשלה")); }, []);
   const shown = rows.filter((r) => showAll || r.status === "open");
+  const openCount = rows.filter((r) => r.status === "open").length;
+  useEffect(() => { if (loaded) setUnknownCount(openCount); }, [loaded, openCount]);
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
@@ -112,7 +121,7 @@ function ItemCard({ row, catalog, onError }: { row: Row; catalog: Catalog | null
     setBusy(what); setErr(""); onError("");
     try { await fn(); setMode(""); setDone(true); }
     catch (e) {
-      const text = "הפעולה נכשלה: " + (e as Error).message;
+      const text = "הפעולה נכשלה: " + errorText(e);
       // handled by another admin: this card is about to leave the list, so the message goes above it
       if ((e as Error).message === HANDLED) onError(text); else setErr(text);
     }

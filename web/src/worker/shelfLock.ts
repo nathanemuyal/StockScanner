@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { deleteDoc, doc, onSnapshot, runTransaction, serverTimestamp, updateDoc, type Timestamp } from "firebase/firestore";
 import { db } from "../firebase";
+import { isQuotaError } from "../lib/quota";
 
 /**
  * One person per shelf: whoever is on a shelf holds shelfLocks/{shelf}; nobody else can count there until they leave.
@@ -29,7 +30,7 @@ async function acquire(location: string, uid: string, userName: string): Promise
 }
 
 export type LockState =
-  | { kind: "none" | "checking" | "held" | "offline" | "released" }
+  | { kind: "none" | "checking" | "held" | "offline" | "quota" | "released" }
   | { kind: "taken"; by: string };
 
 export function useShelfLock(location: string | null, uid: string, userName: string) {
@@ -64,15 +65,15 @@ export function useShelfLock(location: string | null, uid: string, userName: str
         else if (by === null) setState({ kind: "released" }); // an admin freed the shelf
         else retry(); // the one who held it left: it is my turn
       }, () => undefined);
-    }).catch(() => { if (!stopped) setState((s) => (s.kind === "held" ? s : { kind: "offline" })); })
+    }).catch((e) => { if (!stopped) setState((s) => (s.kind === "held" ? s : { kind: isQuotaError(e) ? "quota" : "offline" })); })
       .finally(() => clearTimeout(slow));
     return () => { stopped = true; clearTimeout(slow); unsub(); };
   }, [location, uid, userName, attempt, retry]);
 
   // no answer from the server though the phone thinks it is online: try again now and then
   useEffect(() => {
-    if (state.kind !== "offline") return;
-    const t = window.setInterval(() => { if (navigator.onLine) retry(); }, 30_000);
+    if (state.kind !== "offline" && state.kind !== "quota") return;
+    const t = window.setInterval(() => { if (navigator.onLine) retry(); }, state.kind === "quota" ? 5 * 60_000 : 30_000);
     return () => clearInterval(t);
   }, [state.kind, retry]);
 

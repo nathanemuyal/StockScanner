@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { errorText } from "../lib/quota";
 import Button from "../ui/Button";
 import { Notice } from "../ui/Notice";
 import { LOADED_SKUS, SHELF_MAX_SKUS } from "../lib/anomalies";
@@ -12,7 +13,7 @@ export default function AlertCard({ alert: a, onLater }: { alert: AlertRow; onLa
   const [err, setErr] = useState("");
   const run = async (f: () => Promise<void>) => {
     setBusy(true); setErr("");
-    try { await f(); } catch (e) { setErr("הפעולה נכשלה: " + (e as Error).message); setBusy(false); } // done: the card disappears
+    try { await f(); } catch (e) { setErr("הפעולה נכשלה: " + errorText(e)); setBusy(false); } // done: the card disappears
   };
   const later = onLater && <Button variant="secondary" disabled={busy} onClick={onLater}>אחר כך</Button>;
   return (
