@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
-import { collection, getCountFromServer, query, where } from "firebase/firestore";
+import { collection, query, where } from "firebase/firestore";
 import { db } from "../firebase";
+import { countDocs } from "../lib/quota";
 
 /**
  * How many unknown items are open, for the tab's badge. Counted on the server (one read) every few minutes instead of
@@ -18,8 +19,8 @@ export function setUnknownCount(n: number) {
 function refresh() {
   if (document.hidden || Date.now() - readAt < EVERY_MS) return;
   readAt = Date.now(); // also when it fails: no quick retries
-  getCountFromServer(query(collection(db, "unknownItems"), where("status", "==", "open")))
-    .then((s) => setUnknownCount(s.data().count), () => undefined);
+  countDocs(query(collection(db, "unknownItems"), where("status", "==", "open")))
+    .then((n) => { if (n !== null) setUnknownCount(n); });
 }
 
 export function useUnknownCount(): number {

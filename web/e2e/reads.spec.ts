@@ -77,6 +77,25 @@ test("links kept on the phone: a changed, a new and a deleted one are all picked
   await ctx.close();
 });
 
+test("the quota is used up: the admin still sees the unknown items and the numbers this device holds", async ({ browser }) => {
+  await seedBase();
+  for (const b of ["111", "222"]) {
+    await setDocRest(`unknownItems/u${b}`, { barcode: b, description: "", quantity: 1, location: "A-1", areaId: null, uid: "w", userName: "w", status: "open" });
+  }
+  const { ctx, page } = await newUser(browser);
+  await adminLogin(page);
+  await adminTab(page, "לא מוכרים");
+  await expect(page.getByText("222")).toBeVisible();
+  let refused = 0;
+  await page.route(/runAggregationQuery/, (r) => { refused++; return r.fulfill({ status: 429, json: [{ error: { code: 429, status: "RESOURCE_EXHAUSTED", message: "Quota exceeded." } }] }); });
+  await page.reload();
+  await expect(page.locator(".rail").getByRole("tab", { name: "לא מוכרים" }).locator(".badge")).toHaveText("2");
+  expect(refused).toBeGreaterThan(0);
+  await adminTab(page, "לא מוכרים");
+  await expect(page.getByText("222")).toBeVisible();
+  await ctx.close();
+});
+
 test("the day's quota is used up: the shelf says so and counting goes on", async ({ browser }) => {
   await seedBase();
   const { ctx, page } = await newUser(browser);
