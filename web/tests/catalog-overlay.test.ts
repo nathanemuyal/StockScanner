@@ -49,9 +49,37 @@ describe("changing an admin link", () => {
     expect(base.byBarcode.get("999")?.sku).toBe("2"); // not mutated
     expect(defineBarcode(off, "999", "0003").ok).toBe(true);
   });
-  it("never touches a barcode of the Excel", () => {
+  it("a barcode of the Excel moves only when asked to, and cancelling brings back what the Excel says", () => {
     expect(unlinkBarcode(base, "111")).toBe(base);
-    expect(defineBarcode(base, "111", "2", true).ok).toBe(false);
+    expect(defineBarcode(base, "111", "2").ok).toBe(false);
+    expect(defineBarcode(base, "111", "0003", true).ok).toBe(false); // already there
+    const r = defineBarcode(base, "111", "2", true);
+    if (!r.ok) throw new Error(r.error);
+    expect(r.over).toBe(true);
+    expect(r.catalog.byBarcode.get("111")?.sku).toBe("2");
+    expect(r.catalog.barcodeRows.filter((x) => x.barcode === "111")).toMatchObject([{ sku: "2" }]);
+    expect(r.catalog.bySku.get("0003")?.barcode).toBe(""); // counting the old מקט must not use it
+    expect(r.catalog.list.find((x) => x.sku === "0003")?.barcode).toBe("");
+    expect(base.bySku.get("0003")?.barcode).toBe("111"); // not mutated
+    const off = unlinkBarcode(r.catalog, "111");
+    expect([off.byBarcode.get("111")?.sku, off.bySku.get("0003")?.barcode, off.aliases.has("111")]).toEqual(["0003", "111", false]);
+    expect(off.barcodeRows).toEqual(base.barcodeRows);
+  });
+  it("a load gives the same: the link beats the Excel only when saved so, and not with a מקט that is gone", () => {
+    const excel = indexCatalog([p("0003", "111"), p("2", "222")]);
+    expect(applyOverlay(excel, [["111", "2", true]], []).byBarcode.get("111")?.sku).toBe("2");
+    expect(applyOverlay(excel, [["111", "2"]], []).byBarcode.get("111")?.sku).toBe("0003");
+    const gone = applyOverlay(excel, [["111", "77", true]], []);
+    expect([gone.byBarcode.get("111")?.sku, gone.aliases.has("111")]).toEqual(["0003", false]);
+  });
+  it("a carton barcode keeps its content; one of the secondary catalog moves and comes back too", () => {
+    const c = applyOverlay(indexCatalog([{ ...p("1", "10"), barcodes: [{ barcode: "11", role: "אריזה", content: 12, seq: 0 }] }, p("2", "20")]), [["11", "2", true]], []);
+    expect([c.byBarcode.get("11")?.sku, c.info.get("11")?.content]).toEqual(["2", 12]);
+    const second = applyOverlay(indexCatalog([p("2", "20")]), [["500", "2"]], [], [p("50", "500")]);
+    expect(second.byBarcode.get("500")?.sku).toBe("2");
+    expect(unlinkBarcode(second, "500").byBarcode.get("500")?.sku).toBe("50");
+  });
+  it("a link not in the Excel is changed only when asked to", () => {
     expect(defineBarcode(base, "999", "0003").ok).toBe(false); // only when asked to change
   });
 });

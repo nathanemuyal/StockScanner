@@ -37,7 +37,8 @@ All UI text is **Hebrew, RTL** (`<html dir="rtl" lang="he">`). Mobile-first, big
   number of a blocked worker is marked. Deleting is not blocking: the person can ask to join again.
 - **Owner's product check**: "זיהוי מוצר" in the panel's header (`ProductScan`, owner only) opens the camera and shows
   which product a barcode is. Nothing is counted; an unknown barcode can be linked to an existing catalog מקט
-  (`barcodeAliases`), never to a new one, and such a link can be changed or cancelled (barcodes of the Excel cannot).
+  (`barcodeAliases`), never to a new one. The מקט of any barcode can be changed, one of the Excel too (`over: true` on the alias, which then
+  beats the Excel, also a later upload), and cancelled, which brings back the Excel's. Open phones follow (`watchAliases`).
 - **Worker**: Firebase **Anonymous** auth. Joins by scanning a QR → URL
   `https://<host>/join?t=<joinToken>`. Enters name + phone → creates `users/{uid}` with
   `status: "pending"`. Admin approves → `"approved"` (or `"blocked"`). Worker waits on a
@@ -65,7 +66,7 @@ counts/{countId}   { sku, barcode, description, location, areaId, uid, userName,
                      looseUnits, quantity, createdAt (first count = Android rowOrder), updatedAt }
 unknownItems/{id}  { barcode, description, quantity, location, areaId, uid, userName,
                      status: "open"|"linked"|"added"|"rejected", sku?, createdAt }
-barcodeAliases/{aliasId(barcode)} { barcode, sku ("" = cancelled), createdAt (last change) }                                  // admin only write
+barcodeAliases/{aliasId(barcode)} { barcode, sku ("" = cancelled), over?, createdAt (last change) }                                  // admin only write
 extraProducts/{sku}      { sku, barcode, description, location, extra, barcodes?, manual, createdBy, createdAt }
                          // מקטים added by hand by the owner (catalog tab); older docs without `manual` are read-only
 ```
