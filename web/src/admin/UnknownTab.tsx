@@ -4,10 +4,11 @@ import { db } from "../firebase";
 import Button from "../ui/Button";
 import { Notice } from "../ui/Notice";
 import { aliasData, aliasRef, loadCatalog, type Catalog } from "../lib/catalog";
-import { buildCountData, countId, normLocation, addQuantity, nameNoteFields, unknownQuantity } from "../lib/counts";
+import { buildCountData, countId, normLocation, addQuantity, nameNoteFields, unknownQuantity, type CountQuantity } from "../lib/counts";
 import { errorText } from "../lib/quota";
 import { setUnknownCount, useUnknownCount } from "./unknownCount";
 import { TYPE_MIXED, TYPE_UNITS } from "../lib/quantity";
+import { typedQuantity, useQuantity } from "../worker/QuantityForm";
 import type { CountDoc, Product, UnknownItem } from "../types";
 
 type Row = UnknownItem & { id: string };
@@ -77,6 +78,17 @@ export async function rejectItem(id: string) {
   });
 }
 
+/** Correct the quantity of an open item: linking it counts the corrected one. What the worker sent stays on the item. */
+export async function correctQuantity(id: string, q: CountQuantity) {
+  const itemRef = doc(db, "unknownItems", id);
+  await runTransaction(db, async (tx) => {
+    const cur = await tx.get(itemRef);
+    if (!cur.exists() || cur.data().status !== "open") throw new Error(HANDLED);
+    const item = cur.data() as UnknownItem;
+    tx.update(itemRef, { ...q, sentQuantity: item.sentQuantity ?? item.quantity });
+  });
+}
+
 /** " (4 חבילות × 6 + 3 בודדות)"; empty for plain units */
 const breakdown = (u: UnknownItem) => {
   const q = unknownQuantity(u);
@@ -110,16 +122,16 @@ export default function UnknownTab() {
 }
 
 function ItemCard({ row, catalog, onError }: { row: Row; catalog: Catalog | null; onError: (s: string) => void }) {
-  const [mode, setMode] = useState<"" | "link">("");
-  const [busy, setBusy] = useState<"" | "link" | "reject">("");
+  const [mode, setMode] = useState<"" | "link" | "quantity">("");
+  const [busy, setBusy] = useState<"" | "link" | "reject" | "quantity">("");
   // The list is long and can lag behind the server by seconds: the result shows on the card itself, at once.
   const [done, setDone] = useState(false);
   const [err, setErr] = useState("");
   const open = row.status === "open";
 
-  const run = async (what: "link" | "reject", fn: () => Promise<void>) => {
+  const run = async (what: "link" | "reject" | "quantity", fn: () => Promise<void>) => {
     setBusy(what); setErr(""); onError("");
-    try { await fn(); setMode(""); setDone(true); }
+    try { await fn(); setMode(""); if (what !== "quantity") setDone(true); }
     catch (e) {
       const text = "הפעולה נכשלה: " + errorText(e);
       // handled by another admin: this card is about to leave the list, so the message goes above it
@@ -129,6 +141,7 @@ function ItemCard({ row, catalog, onError }: { row: Row; catalog: Catalog | null
   };
   const link = (p: Product) => run("link", () => linkItem(row.id, p));
   const reject = () => run("reject", () => rejectItem(row.id));
+  const correct = (q: CountQuantity) => run("quantity", () => correctQuantity(row.id, q));
   const [zoom, setZoom] = useState(false);
 
   if (open && done) return null;
@@ -142,16 +155,42 @@ function ItemCard({ row, catalog, onError }: { row: Row; catalog: Catalog | null
         <img src={row.photo} alt="תמונת המוצר שנשלחה" onClick={() => setZoom(!zoom)}
           style={{ width: zoom ? "100%" : 140, maxWidth: "100%", borderRadius: 8, cursor: "zoom-in", alignSelf: "flex-start" }} />
       )}
-      <small>{row.description || "ללא תיאור"} · כמות: {row.quantity}{breakdown(row)} · מיקום: {row.location} · {row.userName} · {fmt(row.createdAt)}</small>
+      <small>{row.description || "ללא תיאור"} · כמות: {row.quantity}{breakdown(row)}{row.sentQuantity !== undefined && ` (תוקן, העובד שלח ${row.sentQuantity})`} · מיקום: {row.location} · {row.userName} · {fmt(row.createdAt)}</small>
       {err && <Notice kind="error">{err}</Notice>}
       {open && mode === "" && (
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
           <Button disabled={!!busy} onClick={() => setMode("link")}>שייך למוצר קיים</Button>
+          <Button variant="secondary" disabled={!!busy} onClick={() => setMode("quantity")}>תקן כמות</Button>
           <Button variant="danger" disabled={!!busy} onClick={reject}>{busy === "reject" ? "דוחה…" : "דחה"}</Button>
         </div>
       )}
       {open && mode === "link" && <LinkPicker catalog={catalog} busy={!!busy} onPick={link} onCancel={() => setMode("")} />}
+      {open && mode === "quantity" && <QuantityFix item={row} busy={!!busy} onSave={correct} onCancel={() => setMode("")} />}
     </div>
+  );
+}
+
+const MAX_QUANTITY = 10_000_000; // as in firestore.rules
+
+function QuantityFix({ item, busy, onSave, onCancel }: { item: UnknownItem; busy: boolean; onSave: (q: CountQuantity) => void; onCancel: () => void }) {
+  const [err, setErr] = useState("");
+  const { fields, read } = useQuantity(typedQuantity(unknownQuantity(item)), () => setErr(""));
+  const save = () => {
+    const q = read();
+    if (typeof q === "string") return setErr(q);
+    if (q.quantity <= 0) return setErr("הכמות חייבת להיות גדולה מ-0");
+    if (q.quantity > MAX_QUANTITY) return setErr("הכמות גדולה מדי");
+    onSave(q);
+  };
+  return (
+    <form style={{ display: "flex", flexDirection: "column", gap: 10 }} onSubmit={(e) => { e.preventDefault(); if (!busy) save(); }}>
+      {fields}
+      {err && <Notice kind="error">{err}</Notice>}
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+        <Button type="submit" disabled={busy}>{busy ? "שומר…" : "שמור כמות"}</Button>
+        <Button type="button" variant="secondary" disabled={busy} onClick={onCancel}>ביטול</Button>
+      </div>
+    </form>
   );
 }
 

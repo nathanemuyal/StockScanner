@@ -155,6 +155,8 @@ export interface UnknownItem {
   packageContent?: number;
   packageCount?: number;
   looseUnits?: number;
+  /** total units the worker sent, kept when an admin corrected the quantity */
+  sentQuantity?: number;
   location: string;
   areaId: string | null;
   uid: string;

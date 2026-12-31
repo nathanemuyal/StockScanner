@@ -28,16 +28,19 @@ interface Props {
 /** Quantity entry: units / packages / mixed — same rules as the Android InventoryActivity. */
 /** InventoryActivity: a counted row is restored as typed; otherwise the code's role shapes the form, counting fields empty. */
 function initial(existing?: CountDoc, info?: BarcodeInfo): QuantityInit {
-  if (existing) {
-    const type = normalizeType(existing.quantityType);
-    return {
-      type,
-      units: type === TYPE_UNITS ? init(existing.quantity) : "",
-      content: init(existing.packageContent), pkgs: init(existing.packageCount), loose: init(existing.looseUnits),
-    };
-  }
+  if (existing) return typedQuantity(existing);
   const type: QuantityType = info?.role === "אריזה" ? TYPE_PACKAGE : info?.role === "מעורב" ? TYPE_MIXED : TYPE_UNITS;
   return { type, units: "", content: info && info.content > 0 ? String(info.content) : "", pkgs: "", loose: "" };
+}
+
+/** A saved quantity as it was typed, to correct it. */
+export function typedQuantity(q: CountQuantity): QuantityInit {
+  const type = normalizeType(q.quantityType);
+  return {
+    type,
+    units: type === TYPE_UNITS ? init(q.quantity) : "",
+    content: init(q.packageContent), pkgs: init(q.packageCount), loose: init(q.looseUnits),
+  };
 }
 
 const ROLE_LABEL = { "בודד": "ברקוד בודד", "אריזה": "ברקוד אריזה", "מעורב": "ברקוד אריזה ובודד" } as const;
